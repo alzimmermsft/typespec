@@ -76,59 +76,130 @@ export interface Schemas {
   any?: Array<AnySchema>;
 }
 
-export function createSchemas(): Schemas {
-  return {};
+const indexedRegistries = new WeakSet<Schemas>();
+const stableShapes = new WeakSet<Schema>();
+const collectionIndexes = new WeakMap<Schema[], CollectionIndex>();
+
+interface CollectionIndex {
+  identities: Set<Schema>;
+  firstByShape: Map<string, number>;
+  mutableIndices: number[];
+}
+
+/** Enable indexing for emitter-owned collections, which are only modified by addSchema. */
+export function createSchemas(indexShapes = false): Schemas {
+  const schemas = {};
+  if (indexShapes) indexedRegistries.add(schemas);
+  return schemas;
 }
 
 export function addSchema<T extends Schema>(schemas: Schemas, schema: T): T;
 export function addSchema(schemas: Schemas, schema: Schema): Schema {
+  const registerSchema = indexedRegistries.has(schemas) ? registerIndexed : register;
   switch (schema.type) {
     case SchemaType.Any:
       if (!schemas.any?.[0]) schemas.any = [schema];
       return schemas.any[0];
     case SchemaType.Array:
-      return register((schemas.arrays ??= []), schema, true);
+      return registerSchema((schemas.arrays ??= []), schema, true);
     case SchemaType.Dictionary:
-      return register((schemas.dictionaries ??= []), schema, true);
+      return registerSchema((schemas.dictionaries ??= []), schema, true);
     case SchemaType.Boolean:
-      return register((schemas.booleans ??= []), schema, true);
+      return registerSchema((schemas.booleans ??= []), schema, true);
     case SchemaType.Integer:
     case SchemaType.Number:
-      return register((schemas.numbers ??= []), schema, true);
+      return registerSchema((schemas.numbers ??= []), schema, true);
     case SchemaType.String:
-      return register((schemas.strings ??= []), schema, true);
+      return registerSchema((schemas.strings ??= []), schema, true);
     case SchemaType.UnixTime:
-      return register((schemas.unixtimes ??= []), schema, true);
+      return registerSchema((schemas.unixtimes ??= []), schema, true);
     case SchemaType.ByteArray:
-      return register((schemas.byteArrays ??= []), schema, true);
+      return registerSchema((schemas.byteArrays ??= []), schema, true);
     case SchemaType.Date:
-      return register((schemas.dates ??= []), schema, true);
+      return registerSchema((schemas.dates ??= []), schema, true);
     case SchemaType.Time:
-      return register((schemas.times ??= []), schema, true);
+      return registerSchema((schemas.times ??= []), schema, true);
     case SchemaType.DateTime:
-      return register((schemas.dateTimes ??= []), schema, true);
+      return registerSchema((schemas.dateTimes ??= []), schema, true);
     case SchemaType.Duration:
-      return register((schemas.durations ??= []), schema, true);
+      return registerSchema((schemas.durations ??= []), schema, true);
     case SchemaType.Uuid:
-      return register((schemas.uuids ??= []), schema, true);
+      return registerSchema((schemas.uuids ??= []), schema, true);
     case SchemaType.Uri:
-      return register((schemas.uris ??= []), schema, true);
+      return registerSchema((schemas.uris ??= []), schema, true);
     case SchemaType.Object:
-      return register((schemas.objects ??= []), schema, false);
+      return registerSchema((schemas.objects ??= []), schema, false);
     case SchemaType.Group:
-      return register((schemas.groups ??= []), schema, false);
+      return registerSchema((schemas.groups ??= []), schema, false);
     case SchemaType.Binary:
-      return register((schemas.binaries ??= []), schema, false);
+      return registerSchema((schemas.binaries ??= []), schema, false);
     case SchemaType.Or:
-      return register((schemas.ors ??= []), schema, false);
+      return registerSchema((schemas.ors ??= []), schema, false);
     // These Java-specific schemas were not instances of the upstream registry's classes.
     case SchemaType.Choice:
-      return register((schemas.choices ??= []), schema, false);
+      return registerSchema((schemas.choices ??= []), schema, false);
     case SchemaType.SealedChoice:
-      return register((schemas.sealedChoices ??= []), schema, false);
+      return registerSchema((schemas.sealedChoices ??= []), schema, false);
     case SchemaType.Constant:
-      return register((schemas.constants ??= []), schema, false);
+      return registerSchema((schemas.constants ??= []), schema, false);
   }
+}
+
+function registerIndexed<T extends Schema>(collection: T[], schema: T, deduplicate: boolean): T {
+  let index = collectionIndexes.get(collection);
+  if (!index) {
+    index = { identities: new Set(), firstByShape: new Map(), mutableIndices: [] };
+    collectionIndexes.set(collection, index);
+  }
+
+  const serialized = deduplicate && canStringify(schema) ? JSON.stringify(schema) : undefined;
+  if (serialized !== undefined) {
+    const stableMatch = index.firstByShape.get(serialized) ?? collection.length;
+    let blocked = false;
+    for (const i of index.mutableIndices) {
+      if (i >= stableMatch) break;
+      const existing = collection[i];
+      // An earlier entry may have changed since registration, including becoming cyclic.
+      if (!canStringify(existing)) {
+        blocked = true;
+        break;
+      }
+      if (JSON.stringify(existing) === serialized) return existing;
+    }
+    if (!blocked && stableMatch < collection.length) return collection[stableMatch];
+  }
+
+  if (index.identities.has(schema)) {
+    throw new Error(`Duplicate ! ${schema.type} : ${schema.language.default.name}`);
+  }
+  if (deduplicate) {
+    if (serialized !== undefined && freezeStableShape(schema)) {
+      if (!index.firstByShape.has(serialized))
+        index.firstByShape.set(serialized, collection.length);
+    } else {
+      index.mutableIndices.push(collection.length);
+    }
+  }
+  index.identities.add(schema);
+  collection.push(schema);
+  return schema;
+}
+
+function freezeStableShape(schema: Schema): boolean {
+  if (schema.type === SchemaType.Array || schema.type === SchemaType.Dictionary) {
+    if (!schema.elementType || !stableShapes.has(schema.elementType)) return false;
+  }
+  // Only completed scalar schemas and containers of immutable elements use this path.
+  // Model and choice graphs can be filled in or renamed after registration.
+  function freeze(value: unknown): void {
+    if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+      Object.values(value).forEach(freeze);
+      Object.freeze(value);
+    }
+  }
+  freeze(schema);
+  stableShapes.add(schema);
+  return true;
 }
 
 function register<T extends Schema>(collection: T[], schema: T, deduplicate: boolean): T {

@@ -48,7 +48,7 @@ export function createCodeModel(
     {
       ...options,
       info: createInfo(title, options.info),
-      schemas: { ...createSchemas(), ...options.schemas },
+      schemas: options.schemas ? { ...options.schemas } : createSchemas(true),
       operationGroups: [...(options.operationGroups ?? [])],
       security: createSecurity(options.security?.authenticationRequired ?? false, options.security),
       clients: [...(options.clients ?? [])],
