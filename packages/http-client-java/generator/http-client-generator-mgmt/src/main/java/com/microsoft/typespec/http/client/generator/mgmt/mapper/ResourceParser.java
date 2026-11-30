@@ -10,6 +10,8 @@ import com.microsoft.typespec.http.client.generator.core.model.clientmodel.Clien
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ClientMethodType;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ClientModel;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.IType;
+import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ProxyMethod;
+import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ProxyMethodParameter;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.examplemodel.MethodParameter;
 import com.microsoft.typespec.http.client.generator.core.template.prototype.MethodTemplate;
 import com.microsoft.typespec.http.client.generator.core.util.ClientModelUtil;
@@ -55,15 +57,16 @@ public class ResourceParser {
         // resource create
         List<ResourceCreate> resourceCreates
             = ResourceParser.resolveResourceCreate(collection, availableFluentModels, availableModels);
+        CollectionMethodIndex methods = new CollectionMethodIndex(collection);
 
         // resource update
-        resourceCreates.forEach(rc -> ResourceParser.resolveResourceUpdate(collection, rc, availableModels));
+        resourceCreates.forEach(rc -> ResourceParser.resolveResourceUpdate(collection, rc, availableModels, methods));
 
         // resource refresh (and get in collection)
-        resourceCreates.forEach(rc -> ResourceParser.resolveResourceRefresh(collection, rc));
+        resourceCreates.forEach(rc -> ResourceParser.resolveResourceRefresh(collection, rc, methods));
 
         // delete in collection
-        resourceCreates.forEach(rc -> ResourceParser.resolveResourceDelete(collection, rc));
+        resourceCreates.forEach(rc -> ResourceParser.resolveResourceDelete(collection, rc, methods));
 
         // resource actions
         resourceCreates.forEach(rc -> ResourceParser.resourceResourceActions(collection, rc));
@@ -111,11 +114,11 @@ public class ResourceParser {
                     && !segments.getReverseParameterSegments().isEmpty()
                     && resourceSegment.getSegmentName()
                         .equalsIgnoreCase(segments.getReverseParameterSegments().get(0).getSegmentName())) {
-                    String shape = path.replaceAll("\\{[^/{}]+\\}", "{}");
+                    String shape = path.replaceAll("\\{[^/{}]+}", "{}");
                     if (model.getResourceIdPaths()
                         .stream()
                         .noneMatch(
-                            existing -> existing.getPath().replaceAll("\\{[^/{}]+\\}", "{}").equalsIgnoreCase(shape))) {
+                            existing -> existing.getPath().replaceAll("\\{[^/{}]+}", "{}").equalsIgnoreCase(shape))) {
                         model.getResourceIdPaths().add(segments);
                     }
                 }
@@ -256,16 +259,16 @@ public class ResourceParser {
     }
 
     static Optional<ResourceUpdate> resolveResourceUpdate(FluentResourceCollection collection,
-        ResourceCreate resourceCreate, List<ClientModel> availableModels) {
+        ResourceCreate resourceCreate, List<ClientModel> availableModels, CollectionMethodIndex methods) {
 
         ResourceUpdate resourceUpdate = null;
 
         Predicate<String> nameMatcher = name -> !(name.contains("create") && !name.contains("update"));
         // PATCH takes priority
-        FluentCollectionMethod method = findCollectionMethod(collection, resourceCreate, HttpMethod.PATCH, nameMatcher);
+        FluentCollectionMethod method = findCollectionMethod(methods, resourceCreate, HttpMethod.PATCH, nameMatcher);
         if (method == null) {
             // fallback to PUT
-            method = findCollectionMethod(collection, resourceCreate, HttpMethod.PUT, nameMatcher);
+            method = findCollectionMethod(methods, resourceCreate, HttpMethod.PUT, nameMatcher);
         }
         if (method != null) {
             ClientModel bodyClientModel = getBodyClientModel(method, availableModels);
@@ -288,12 +291,12 @@ public class ResourceParser {
     }
 
     static Optional<ResourceRefresh> resolveResourceRefresh(FluentResourceCollection collection,
-        ResourceCreate resourceCreate) {
+        ResourceCreate resourceCreate, CollectionMethodIndex methods) {
 
         ResourceRefresh resourceRefresh = null;
 
         FluentCollectionMethod method
-            = findCollectionMethod(collection, resourceCreate, HttpMethod.GET, name -> name.contains("get"));
+            = findCollectionMethod(methods, resourceCreate, HttpMethod.GET, name -> name.contains("get"));
         if (method != null) {
             resourceRefresh = new ResourceRefresh(resourceCreate.getResourceModel(), collection,
                 resourceCreate.getUrlPathSegments(), method.getInnerClientMethod().getName());
@@ -309,12 +312,12 @@ public class ResourceParser {
     }
 
     static Optional<ResourceDelete> resolveResourceDelete(FluentResourceCollection collection,
-        ResourceCreate resourceCreate) {
+        ResourceCreate resourceCreate, CollectionMethodIndex methods) {
 
         ResourceDelete resourceDelete = null;
 
         FluentCollectionMethod method
-            = findCollectionMethod(collection, resourceCreate, HttpMethod.DELETE, name -> name.contains("delete"));
+            = findCollectionMethod(methods, resourceCreate, HttpMethod.DELETE, name -> name.contains("delete"));
         if (method != null) {
             resourceDelete = new ResourceDelete(resourceCreate.getResourceModel(), collection,
                 resourceCreate.getUrlPathSegments(), method.getInnerClientMethod().getName());
@@ -527,59 +530,64 @@ public class ResourceParser {
         return clientModelOpt.orElse(null);
     }
 
-    private static FluentCollectionMethod findCollectionMethod(FluentResourceCollection collection,
+    static final class CollectionMethodIndex {
+        private final Map<HttpMethod, Map<String, List<FluentCollectionMethod>>> byVerb = new LinkedHashMap<>();
+
+        CollectionMethodIndex(FluentResourceCollection collection) {
+            for (FluentCollectionMethod method : collection.getMethods()) {
+                ProxyMethod proxyMethod = method.getInnerProxyMethod();
+                byVerb.computeIfAbsent(proxyMethod.getHttpMethod(), ignored -> new LinkedHashMap<>())
+                    .computeIfAbsent(proxyMethod.getUrlPath(), ignored -> new ArrayList<>())
+                    .add(method);
+            }
+        }
+
+        List<FluentCollectionMethod> candidates(HttpMethod method, String path) {
+            return byVerb.getOrDefault(method, Map.of()).getOrDefault(path, List.of());
+        }
+    }
+
+    private static FluentCollectionMethod findCollectionMethod(CollectionMethodIndex methods,
         ResourceCreate resourceCreate, HttpMethod matchingMethod, Predicate<String> nameMatcher) {
         boolean isGetOrDelete = matchingMethod == HttpMethod.GET || matchingMethod == HttpMethod.DELETE;
         boolean isDelete = matchingMethod == HttpMethod.DELETE;
 
-        for (FluentCollectionMethod method : collection.getMethods()) {
-            HttpMethod httpMethod = method.getInnerProxyMethod().getHttpMethod();
-            // match http method
-            if (httpMethod == matchingMethod) {
-                String methodNameLowerCase = method.getInnerClientMethod().getName().toLowerCase(Locale.ROOT);
-                // match name
-                if (nameMatcher.test(methodNameLowerCase)) {
-                    String returnTypeName = method.getFluentReturnType().toString();
-                    // same model as create
-                    if (isDelete
-                        || returnTypeName.equals(resourceCreate.getResourceModel().getInterfaceType().getName())) {
-                        String url = method.getInnerProxyMethod().getUrlPath();
-                        // same url as create
-                        if (url.equals(resourceCreate.getUrlPathSegments().getPath())) {
-                            boolean hasBodyParam = methodHasBodyParameter(method);
-                            boolean hasRequiredQueryParam = method.getInnerProxyMethod()
-                                .getParameters()
-                                .stream()
-                                .anyMatch(p -> p.getRequestParameterLocation() == RequestParameterLocation.QUERY
-                                    && p.isRequired()
-                                    && !p.isFromClient()
-                                    && !p.isConstant());
-                            boolean hasNewNonConstantPathParam = method.getInnerProxyMethod()
-                                .getParameters()
-                                .stream()
-                                .anyMatch(p -> p.getRequestParameterLocation() == RequestParameterLocation.PATH
-                                    && !p.isConstant()
-                                    && !p.isFromClient()
-                                    && resourceCreate.getMethodReferences()
-                                        .stream()
-                                        .allMatch(m -> m.getInnerProxyMethod()
-                                            .getParameters()
-                                            .stream()
-                                            .anyMatch(
-                                                p1 -> p1.getRequestParameterLocation() == RequestParameterLocation.PATH
-                                                    && p1.getRequestParameterName().equals(p.getRequestParameterName())
-                                                    && p1.isConstant()
-                                                    && !p1.isFromClient())));
-                            // if for update, need a body parameter
-                            // if for get or delete, do not allow required query parameter (that not from client, and
-                            // not constant), since it cannot be deduced from resource id
-                            if ((isGetOrDelete && !hasRequiredQueryParam && !hasNewNonConstantPathParam)
-                                || (!isGetOrDelete && hasBodyParam)) {
-                                return method;
-                            }
-                        }
-                    }
+        String resourceType = resourceCreate.getResourceModel().getInterfaceType().getName();
+        for (FluentCollectionMethod method : methods.candidates(matchingMethod,
+            resourceCreate.getUrlPathSegments().getPath())) {
+            String methodName = method.getInnerClientMethod().getName().toLowerCase(Locale.ROOT);
+            if (!nameMatcher.test(methodName)
+                || (!isDelete && !resourceType.equals(method.getFluentReturnType().toString()))) {
+                continue;
+            }
+            if (!isGetOrDelete) {
+                if (methodHasBodyParameter(method)) {
+                    return method;
                 }
+                continue;
+            }
+            // GET and DELETE must be invocable with only the information available from the resource ID.
+            List<ProxyMethodParameter> parameters = method.getInnerProxyMethod().getParameters();
+            boolean hasRequiredQueryParam = parameters.stream()
+                .anyMatch(p -> p.getRequestParameterLocation() == RequestParameterLocation.QUERY
+                    && p.isRequired()
+                    && !p.isFromClient()
+                    && !p.isConstant());
+            boolean hasNewNonConstantPathParam = parameters.stream()
+                .anyMatch(p -> p.getRequestParameterLocation() == RequestParameterLocation.PATH
+                    && !p.isConstant()
+                    && !p.isFromClient()
+                    && resourceCreate.getMethodReferences()
+                        .stream()
+                        .allMatch(m -> m.getInnerProxyMethod()
+                            .getParameters()
+                            .stream()
+                            .anyMatch(p1 -> p1.getRequestParameterLocation() == RequestParameterLocation.PATH
+                                && p1.getRequestParameterName().equals(p.getRequestParameterName())
+                                && p1.isConstant()
+                                && !p1.isFromClient())));
+            if (!hasRequiredQueryParam && !hasNewNonConstantPathParam) {
+                return method;
             }
         }
         return null;

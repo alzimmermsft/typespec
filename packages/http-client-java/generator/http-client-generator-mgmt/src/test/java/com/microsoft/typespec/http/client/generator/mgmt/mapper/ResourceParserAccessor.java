@@ -30,17 +30,20 @@ public class ResourceParserAccessor {
 
     public static Optional<ResourceUpdate> resolveResourceUpdate(FluentResourceCollection collection,
         ResourceCreate resourceCreate, List<ClientModel> availableModels) {
-        return ResourceParser.resolveResourceUpdate(collection, resourceCreate, availableModels);
+        return ResourceParser.resolveResourceUpdate(collection, resourceCreate, availableModels,
+            new ResourceParser.CollectionMethodIndex(collection));
     }
 
     static Optional<ResourceRefresh> resolveResourceRefresh(FluentResourceCollection collection,
         ResourceCreate resourceCreate) {
-        return ResourceParser.resolveResourceRefresh(collection, resourceCreate);
+        return ResourceParser.resolveResourceRefresh(collection, resourceCreate,
+            new ResourceParser.CollectionMethodIndex(collection));
     }
 
     public static Optional<ResourceDelete> resolveResourceDelete(FluentResourceCollection collection,
         ResourceCreate resourceCreate) {
-        return ResourceParser.resolveResourceDelete(collection, resourceCreate);
+        return ResourceParser.resolveResourceDelete(collection, resourceCreate,
+            new ResourceParser.CollectionMethodIndex(collection));
     }
 
     public static Optional<ResourceActions> resourceResourceActions(FluentResourceCollection collection,
