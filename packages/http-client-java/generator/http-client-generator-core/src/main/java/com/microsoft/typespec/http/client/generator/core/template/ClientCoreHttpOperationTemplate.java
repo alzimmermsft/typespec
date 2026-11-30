@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.IntPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -87,6 +88,9 @@ final class ClientCoreHttpOperationTemplate {
             imports.add(Response.class.getName());
             imports.add(BinaryData.class.getName());
             imports.add(GeneratedCodeUtils.class.getName());
+            imports.add(IntPredicate.class.getName());
+            imports.add(Map.class.getName());
+            imports.add(ParameterizedType.class.getName());
             imports.add(ClientLogger.class.getName());
             imports.add(JsonSerializer.class.getName());
             imports.add(XmlSerializer.class.getName());
@@ -111,16 +115,12 @@ final class ClientCoreHttpOperationTemplate {
                 imports.add(CoreUtils.class.getName());
                 imports.add(SerializationFormat.class.getName());
             }
-            if (decodesResponse(method)) {
-                imports.add(ParameterizedType.class.getName());
-            }
             if (ArrayType.BYTE_ARRAY.equals(entityType(method))
                 && ClassType.BASE_64_URL.equals(method.getReturnValueWireType())) {
                 ClassType.BASE_64_URL.addImportsTo(imports, false);
             }
             if (!statusErrorTypes(method, settings).isEmpty()) {
                 imports.add(CoreUtils.class.getName());
-                imports.add(Map.class.getName());
             }
             if (!"null".equals(defaultErrorType(method, settings))) {
                 imports.add(CoreUtils.class.getName());
@@ -134,6 +134,11 @@ final class ClientCoreHttpOperationTemplate {
             .filter(method -> method.getImplementation() == null)
             .collect(Collectors.toList());
         String impl = implementationName(proxy);
+        Map<String, String> constants = new LinkedHashMap<>();
+        Set<String> names = operations.stream()
+            .flatMap(method -> method.getParameters().stream())
+            .map(ProxyMethodParameter::getName)
+            .collect(Collectors.toSet());
         owner.privateStaticFinalClass(impl + " implements " + proxy.getName(), service -> {
             if (!operations.isEmpty()) {
                 service.privateStaticFinalVariable(
@@ -152,7 +157,21 @@ final class ClientCoreHttpOperationTemplate {
                 service.publicMethod(
                     method.getReturnType().getClientType() + " " + method.getName() + "("
                         + String.join(", ", parameterDeclarations(method)) + ")",
-                    body -> writeOperation(proxy, method, body, settings));
+                    body -> writeOperation(proxy, method, body, settings, constants, names));
+            }
+            if (!operations.isEmpty()) {
+                service.privateMethod(
+                    "Response<BinaryData> sendChecked(HttpRequest request, IntPredicate expectedStatus, "
+                        + "ParameterizedType defaultErrorType, Map<Integer, ParameterizedType> statusErrorTypes)",
+                    body -> {
+                        body.line("Response<BinaryData> response = this.httpPipeline.send(request);");
+                        body.line("int status = response.getStatusCode();");
+                        body.ifBlock("!expectedStatus.test(status)",
+                            unexpected -> unexpected.line(
+                                "GeneratedCodeUtils.handleUnexpectedResponse(status, response, this.jsonSerializer, "
+                                    + "this.xmlSerializer, defaultErrorType, statusErrorTypes, HTTP_LOG);"));
+                        body.methodReturn("response");
+                    });
             }
             if (operations.stream().anyMatch(ClientCoreHttpOperationTemplate::decodesResponse)) {
                 service.privateMethod(RESPONSE_DECODER, body -> {
@@ -165,10 +184,12 @@ final class ClientCoreHttpOperationTemplate {
                         + "UnsupportedOperationException::new);");
                 });
             }
+            constants.forEach((value, declaration) -> service.privateStaticFinalVariable(declaration + " = " + value));
         });
     }
 
-    private static void writeOperation(Proxy proxy, ProxyMethod method, JavaBlock block, JavaSettings settings) {
+    private static void writeOperation(Proxy proxy, ProxyMethod method, JavaBlock block, JavaSettings settings,
+        Map<String, String> constants, Set<String> constantNames) {
         // Reserve parameter names so generated locals like httpRequest cannot collide with them.
         Set<String> names
             = method.getParameters().stream().map(ProxyMethodParameter::getName).collect(Collectors.toSet());
@@ -198,7 +219,23 @@ final class ClientCoreHttpOperationTemplate {
             });
 
         String response = localName(names, "networkResponse");
-        String responseDeclaration = "Response<BinaryData> " + response + " = this.httpPipeline.send(" + request + ")";
+        List<Integer> statuses = method.getResponseExpectedStatusCodes();
+        String success = CoreUtils.isNullOrEmpty(statuses)
+            ? "status >= 200 && status < 300"
+            : statuses.stream().map(code -> "status == " + code).collect(Collectors.joining(" || "));
+        String expectedStatus = responseConstant(constants, constantNames, "IntPredicate", "status -> " + success);
+        String defaultType
+            = responseConstant(constants, constantNames, "ParameterizedType", defaultErrorType(method, settings));
+        Map<Integer, String> errorTypes = statusErrorTypes(method, settings);
+        String specificTypes = errorTypes.isEmpty()
+            ? "null"
+            : responseConstant(constants, constantNames, "Map<Integer, ParameterizedType>",
+                errorTypes.entrySet()
+                    .stream()
+                    .map(entry -> "Map.entry(" + entry.getKey() + ", " + entry.getValue() + ")")
+                    .collect(Collectors.joining(", ", "Map.ofEntries(", ")")));
+        String responseDeclaration = "Response<BinaryData> " + response + " = this.sendChecked(" + request + ", "
+            + expectedStatus + ", " + defaultType + ", " + specificTypes + ")";
         IType entity = entityType(method);
         // Match the processor's close behavior. Raw BinaryData and InputStream results must remain usable by the
         // caller.
@@ -206,8 +243,8 @@ final class ClientCoreHttpOperationTemplate {
             || isBooleanHead(method)
             || ArrayType.BYTE_ARRAY.equals(entity)
             || (entity instanceof ListType && ClassType.BINARY_DATA.equals(((ListType) entity).getElementType()));
-        Consumer<JavaBlock> handleResponse
-            = responseBlock -> writeResponse(method, responseBlock, response, requestFormat, names, settings);
+        Consumer<JavaBlock> handleResponse = responseBlock -> writeResponse(method, responseBlock, response,
+            requestFormat, names, constants, constantNames);
         if (closeResponse) {
             block.tryBlock(responseDeclaration, handleResponse);
         } else {
@@ -404,30 +441,7 @@ final class ClientCoreHttpOperationTemplate {
     }
 
     private static void writeResponse(ProxyMethod method, JavaBlock block, String response, String requestFormat,
-        Set<String> names, JavaSettings settings) {
-        String status = localName(names, "responseCode");
-        block.line("int %s = %s.getStatusCode();", status, response);
-        List<Integer> statuses = method.getResponseExpectedStatusCodes();
-        // Only an empty list accepts any 2xx. Even a boolean HEAD operation must pass this check before returning.
-        String success = CoreUtils.isNullOrEmpty(statuses)
-            ? status + " >= 200 && " + status + " < 300"
-            : statuses.stream().map(code -> status + " == " + code).collect(Collectors.joining(" || "));
-        String expected = localName(names, "expectedResponse");
-        block.line("boolean %s = %s;", expected, success);
-        block.ifBlock("!" + expected, unexpected -> {
-            // The runtime prefers a status-specific error body type over the default and closes the failed response.
-            String defaultType = defaultErrorType(method, settings);
-            Map<Integer, String> errorTypes = statusErrorTypes(method, settings);
-            String specificTypes = errorTypes.isEmpty()
-                ? "null"
-                : errorTypes.entrySet()
-                    .stream()
-                    .map(entry -> "Map.entry(" + entry.getKey() + ", " + entry.getValue() + ")")
-                    .collect(Collectors.joining(", ", "Map.ofEntries(", ")"));
-            unexpected.line("GeneratedCodeUtils.handleUnexpectedResponse(%s, %s, this.jsonSerializer, "
-                + "this.xmlSerializer, %s, %s, HTTP_LOG);", status, response, defaultType, specificTypes);
-        });
-
+        Set<String> names, Map<String, String> constants, Set<String> constantNames) {
         IType type = entityType(method);
         boolean wrapped = isResponse(method.getReturnType().getClientType());
         String value;
@@ -436,7 +450,7 @@ final class ClientCoreHttpOperationTemplate {
         } else if (isVoid(type)) {
             value = "null";
         } else if (isBooleanHead(method)) {
-            value = expected;
+            value = "true";
         } else if (ClassType.BINARY_DATA.equals(type)) {
             block.methodReturn(wrapped ? response : response + ".getValue()");
             return;
@@ -453,16 +467,27 @@ final class ClientCoreHttpOperationTemplate {
             value = bytes + " == null ? null : " + decode;
         } else {
             // CoreUtils unwraps a Response token and passes its entity Type to the serializer.
-            String token = "CoreUtils.createParameterizedType(Response.class, " + typeToken(type) + ")";
+            String token = responseConstant(constants, constantNames, "ParameterizedType",
+                "CoreUtils.createParameterizedType(Response.class, " + typeToken(type) + ")");
             String format = requestFormat == null
                 ? "CoreUtils.serializationFormatFromContentType(" + response + ".getHeaders())"
                 : requestFormat;
             value = "this.decodeResponse(" + response + ".getValue(), " + token + ", " + format + ")";
         }
         block.methodReturn(wrapped
-            ? "new Response<>(" + response + ".getRequest(), " + status + ", " + response + ".getHeaders(), " + value
-                + ")"
+            ? "new Response<>(" + response + ".getRequest(), " + response + ".getStatusCode(), " + response
+                + ".getHeaders(), " + value + ")"
             : value);
+    }
+
+    private static String responseConstant(Map<String, String> constants, Set<String> names, String type,
+        String value) {
+        if ("null".equals(value)) {
+            return value;
+        }
+        String declaration = constants.computeIfAbsent(value,
+            ignored -> type + " " + localName(names, "RESPONSE_" + constants.size()));
+        return declaration.substring(declaration.lastIndexOf(' ') + 1);
     }
 
     private static boolean isResponse(IType type) {

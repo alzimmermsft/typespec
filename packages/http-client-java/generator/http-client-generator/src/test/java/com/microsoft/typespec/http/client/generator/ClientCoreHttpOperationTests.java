@@ -92,6 +92,18 @@ public class ClientCoreHttpOperationTests {
         CodeModel codeModel = codeModel();
         Client client = plugin.processClient(codeModel);
         JavaPackage javaPackage = plugin.processTemplates(codeModel, client, JavaSettings.getInstance());
+        List<String> operations = javaPackage.getJavaFiles()
+            .stream()
+            .map(file -> file.getContents().toString())
+            .filter(source -> source.contains("sendChecked("))
+            .collect(java.util.stream.Collectors.toList());
+        Assertions.assertFalse(operations.isEmpty());
+        operations.forEach(source -> {
+            Assertions.assertEquals(1, countOccurrences(source, "this.httpPipeline.send("), source);
+            Assertions.assertEquals(1, countOccurrences(source, "GeneratedCodeUtils.handleUnexpectedResponse("),
+                source);
+            Assertions.assertTrue(source.contains("static final ParameterizedType RESPONSE_"), source);
+        });
         javaPackage.addPom("pom.xml",
             new Pom().setGroupId(NAMESPACE)
                 .setArtifactId("direct-client")
@@ -123,6 +135,7 @@ public class ClientCoreHttpOperationTests {
                     // This is a 2xx, but not the explicitly declared success status for PUT.
                     return new Response<>(request, 200, headers, BinaryData.fromString("{\"message\":\"rejected\"}"));
             }
+
         };
         RequestContext context = RequestContext.builder().addRequestCallback(request -> {
             Assertions.assertEquals("original", request.getHeaders().getValue(MARKER));
@@ -156,6 +169,10 @@ public class ClientCoreHttpOperationTests {
             Assertions.assertEquals(Map.of("message", "rejected"), error.getValue());
             Assertions.assertEquals(3, calls.get());
         }
+    }
+
+    private static long countOccurrences(String source, String value) {
+        return java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(value)).matcher(source).results().count();
     }
 
     @ParameterizedTest
