@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.microsoft.typespec.http.client.generator.core.MockUnitJavagen;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.JavaSettings;
+import com.microsoft.typespec.http.client.generator.core.partialupdate.util.PartialUpdateHandler;
 import com.microsoft.typespec.http.client.generator.core.postprocessor.implementation.CodeFormatterUtil;
 import io.clientcore.core.serialization.json.JsonReader;
 import io.clientcore.core.utils.IOExceptionCheckedFunction;
@@ -65,6 +66,28 @@ public class PostprocessorBatchTests {
 
         assertEquals(0, host.configurationReads);
         assertTrue(host.output.isEmpty());
+    }
+
+    @Test
+    public void mergedImportsMatchFormattingWithFreshRanges() {
+        String path = "Example.java";
+        String generated = String.join("\n", "package test;", "import java.util.List;", "import java.time.Instant;",
+            "class Example {", "    @Generated List<String> values;", "}");
+        for (String imports : List.of("import java.util.Set;\nimport java.time.LocalDate;",
+            "import java.util.Set; // keep this comment\nimport java.time.LocalDate;")) {
+            String existing = String.join("\n", "package test;", imports, "class Example {",
+                "    /** Returns the {@link Set} of values. */", "    Object manual() { return null; }", "}");
+            String expected = CodeFormatterUtil
+                .formatCode(Map.of(path, PartialUpdateHandler.handlePartialUpdateForFile(generated, existing)))
+                .get(0);
+            Map<String, String> output = new LinkedHashMap<>();
+            CodeFormatterUtil.formatCode(Map.of(path, generated), output::put,
+                LoggerFactory.getLogger(PostprocessorBatchTests.class), name -> existing);
+            assertEquals(expected, output.get(path));
+            assertTrue(expected.contains("import java.util.Set;"));
+            assertTrue(expected.contains("import java.util.List;"));
+            assertTrue(!expected.contains("import java.time."));
+        }
     }
 
     @Test

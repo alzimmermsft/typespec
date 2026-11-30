@@ -34,6 +34,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -105,31 +106,36 @@ public class PartialUpdateHandler {
      * @return the file content after handling partial update
      */
     public static String handlePartialUpdateForFile(String generatedFileContent, String existingFileContent) {
-        // 1. Parse existing file content and generated file content using JavaParser
-        CompilationUnit compilationUnitForGeneratedFile = StaticJavaParser.parse(generatedFileContent);
-        CompilationUnit compilationUnitForExistingFile = StaticJavaParser.parse(existingFileContent);
+        String merged = merge(StaticJavaParser.parse(generatedFileContent), StaticJavaParser.parse(existingFileContent),
+            ignored -> {
+            });
+        return merged == null ? generatedFileContent : merged;
+    }
+
+    /**
+     * Merges parsed sources and lets the caller edit the merged tree before it is printed.
+     *
+     * @return the printed merge, or null if the generated source can be used as-is
+     */
+    public static String merge(CompilationUnit generated, CompilationUnit existing,
+        Consumer<CompilationUnit> beforePrint) {
 
         // 2. If it's module-info.java file, then go to handlePartialUpdateForModuleInfoFile
-        if (compilationUnitForExistingFile.getModule().isPresent()
-            && compilationUnitForGeneratedFile.getModule().isPresent()) {
-            return handlePartialUpdateForModuleInfoFile(compilationUnitForGeneratedFile,
-                compilationUnitForExistingFile);
+        if (existing.getModule().isPresent() && generated.getModule().isPresent()) {
+            return mergeModuleFileContent(generated, existing, beforePrint);
         }
 
         // 3. If it's package-info.java file, then go to handlePartialUpdateForPackageInfoFile
-        if (isPackageInfoFile(compilationUnitForExistingFile) && isPackageInfoFile(compilationUnitForGeneratedFile)) {
-            return handlePartialUpdateForPackageInfoFile(compilationUnitForGeneratedFile,
-                compilationUnitForExistingFile);
+        if (isPackageInfoFile(existing) && isPackageInfoFile(generated)) {
+            return handlePartialUpdateForPackageInfoFile(generated, existing, beforePrint);
         }
 
         // 4. If it's class or interface file, handle partial update for class or interface file
-        if (isClassOrInterfaceFile(compilationUnitForExistingFile)
-            && isClassOrInterfaceFile(compilationUnitForGeneratedFile)) {
-            return handlePartialUpdateForClassOrInterfaceFile(compilationUnitForGeneratedFile, generatedFileContent,
-                compilationUnitForExistingFile);
+        if (isClassOrInterfaceFile(existing) && isClassOrInterfaceFile(generated)) {
+            return handlePartialUpdateForClassOrInterfaceFile(generated, existing, beforePrint);
         }
 
-        return generatedFileContent;
+        return null;
     }
 
     /**
@@ -150,12 +156,12 @@ public class PartialUpdateHandler {
      * </ul>
      *
      * @param compilationUnitForGeneratedFile the newly generated file content
-     * @param generatedFileContent the newly generated file content
      * @param compilationUnitForExistingFile the existing file content that contains user's manual update code
+     * @param beforePrint an edit applied to the merged tree before printing
      * @return the file content after handling partial update
      */
     private static String handlePartialUpdateForClassOrInterfaceFile(CompilationUnit compilationUnitForGeneratedFile,
-        String generatedFileContent, CompilationUnit compilationUnitForExistingFile) {
+        CompilationUnit compilationUnitForExistingFile, Consumer<CompilationUnit> beforePrint) {
         // 1. Parse existing file content and generated file content using JavaParser
         ClassOrInterfaceDeclaration generatedClazz = getClassOrInterfaceDeclaration(compilationUnitForGeneratedFile);
         ClassOrInterfaceDeclaration existingClazz = getClassOrInterfaceDeclaration(compilationUnitForExistingFile);
@@ -183,7 +189,7 @@ public class PartialUpdateHandler {
             = generatedFileMembers.stream().anyMatch(PartialUpdateHandler::hasGeneratedAnnotation);
 
         if (!hasGeneratedAnnotations) {
-            return generatedFileContent;
+            return null;
         }
 
         // TODO (weidxu): for now, formatter:on/off is not added by codegen -- hence the commented out block
@@ -250,6 +256,7 @@ public class PartialUpdateHandler {
         // 8. Update imports
         compilationUnitForGeneratedFile.getImports().addAll(compilationUnitForExistingFile.getImports());
 
+        beforePrint.accept(compilationUnitForGeneratedFile);
         return PartialUpdatePrinter.print(compilationUnitForGeneratedFile);
     }
 
@@ -348,18 +355,6 @@ public class PartialUpdateHandler {
     }
 
     /**
-     * Handle partial update for module-info.java file. We will merge module-info.java file contents.
-     *
-     * @param compilationUnitForGeneratedFile the newly generated file content
-     * @param compilationUnitForExistingFile the existing file content that contains user's manual update code
-     * @return the content after handling partial update
-     */
-    private static String handlePartialUpdateForModuleInfoFile(CompilationUnit compilationUnitForGeneratedFile,
-        CompilationUnit compilationUnitForExistingFile) {
-        return mergeModuleFileContent(compilationUnitForGeneratedFile, compilationUnitForExistingFile);
-    }
-
-    /**
      * The basic logic is as below: 1. Parse the directives from the two files 2. Create requires, exports, opens, uses,
      * provides directive lists from the generated file and existing file 3. Merge the requires, exports, opens, uses,
      * provides directive lists one by one 4. Add the directive lists to ModuleDeclaration in generated file, then use
@@ -367,10 +362,11 @@ public class PartialUpdateHandler {
      *
      * @param compilationUnitForGeneratedFile the newly generated file content
      * @param compilationUnitForExistingFile the existing file content that contains user's manual update code
+     * @param beforePrint an edit applied to the merged tree before printing
      * @return merged module-info.java file content
      */
     private static String mergeModuleFileContent(CompilationUnit compilationUnitForGeneratedFile,
-        CompilationUnit compilationUnitForExistingFile) {
+        CompilationUnit compilationUnitForExistingFile, Consumer<CompilationUnit> beforePrint) {
         if (compilationUnitForExistingFile.getModule().isEmpty()
             || compilationUnitForGeneratedFile.getModule().isEmpty()) {
             throw new RuntimeException("Generated file or existing file is not module-info file");
@@ -431,6 +427,7 @@ public class PartialUpdateHandler {
             comments.append(comment.toString());
         }
 
+        beforePrint.accept(compilationUnitForGeneratedFile);
         return comments + "\n" + PartialUpdatePrinter.print(compilationUnitForGeneratedFile);
     }
 
@@ -439,10 +436,11 @@ public class PartialUpdateHandler {
      *
      * @param compilationUnitForGeneratedFile the newly generated file content
      * @param compilationUnitForExistingFile the existing file content that contains user's manual update code
+     * @param beforePrint an edit applied to the merged tree before printing
      * @return the content after handling partial update
      */
     private static String handlePartialUpdateForPackageInfoFile(CompilationUnit compilationUnitForGeneratedFile,
-        CompilationUnit compilationUnitForExistingFile) {
+        CompilationUnit compilationUnitForExistingFile, Consumer<CompilationUnit> beforePrint) {
         if (!isPackageInfoFile(compilationUnitForExistingFile) || !isPackageInfoFile(compilationUnitForGeneratedFile)) {
             throw new RuntimeException("Generated file or existing file is not package-info file");
         }
@@ -459,6 +457,7 @@ public class PartialUpdateHandler {
 
         // If the existing file has no Javadocs just return the generated file.
         if (existingJavadoc == null) {
+            beforePrint.accept(compilationUnitForGeneratedFile);
             return PartialUpdatePrinter.print(compilationUnitForGeneratedFile);
         }
 
@@ -471,7 +470,7 @@ public class PartialUpdateHandler {
 
         if (existingGeneratedDocStartPosition == -1 && existingGeneratedDocEndPosition == -1) {
             // If the existing file has no generated doc, just return the existing file.
-            compilationUnitForGeneratedFile.getPackageDeclaration().get().setComment(existingJavadoc);
+            beforePrint.accept(compilationUnitForExistingFile);
             return PartialUpdatePrinter.print(compilationUnitForExistingFile);
         }
 
@@ -554,6 +553,7 @@ public class PartialUpdateHandler {
                 .setComment(new JavadocComment(String.join(lineEnding, lines)));
         }
 
+        beforePrint.accept(compilationUnitForGeneratedFile);
         return PartialUpdatePrinter.print(compilationUnitForGeneratedFile);
     }
 

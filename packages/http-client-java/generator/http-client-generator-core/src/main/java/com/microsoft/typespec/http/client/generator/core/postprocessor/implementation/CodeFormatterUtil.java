@@ -38,6 +38,7 @@ import com.github.javaparser.javadoc.description.JavadocDescription;
 import com.github.javaparser.printer.configuration.ImportOrderingStrategy;
 import com.github.javaparser.printer.configuration.imports.DefaultImportOrderingStrategy;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.NewPlugin;
+import com.microsoft.typespec.http.client.generator.core.partialupdate.util.PartialUpdateHandler;
 import com.microsoft.typespec.http.client.generator.core.util.Constants;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -46,6 +47,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -78,7 +80,13 @@ public final class CodeFormatterUtil {
     }
 
     public static void formatCode(Map<String, String> files, BiConsumer<String, String> writeFile, Logger logger) {
-        formatCodeInternal(files, logger).forEach(entry -> writeFile.accept(entry.getKey(), entry.getValue()));
+        formatCode(files, writeFile, logger, null);
+    }
+
+    public static void formatCode(Map<String, String> files, BiConsumer<String, String> writeFile, Logger logger,
+        Function<String, String> existingSource) {
+        formatCodeInternal(files, logger, existingSource)
+            .forEach(entry -> writeFile.accept(entry.getKey(), entry.getValue()));
     }
 
     /**
@@ -89,10 +97,11 @@ public final class CodeFormatterUtil {
      * @throws RuntimeException If code formatting fails.
      */
     public static List<String> formatCode(Map<String, String> files) {
-        return formatCodeInternal(files, null).map(Map.Entry::getValue).collect(Collectors.toList());
+        return formatCodeInternal(files, null, null).map(Map.Entry::getValue).collect(Collectors.toList());
     }
 
-    private static Stream<Map.Entry<String, String>> formatCodeInternal(Map<String, String> files, Logger logger) {
+    private static Stream<Map.Entry<String, String>> formatCodeInternal(Map<String, String> files, Logger logger,
+        Function<String, String> existingSource) {
         if (files.isEmpty()) {
             return Stream.empty();
         }
@@ -107,7 +116,7 @@ public final class CodeFormatterUtil {
         orderingStrategy.setSortImportsAlphabetically(true);
 
         // Prepare the whole batch before writing files, without retaining every compilation unit in memory.
-        return prepareFiles(files, javaParser, orderingStrategy, logger).stream().map(file -> {
+        return prepareFiles(files, javaParser, orderingStrategy, logger, existingSource).stream().map(file -> {
             try {
                 return Map.entry(file.name, formatCode(file.content, file.moduleInfo, codeFormatter));
             } catch (Exception e) {
@@ -117,26 +126,46 @@ public final class CodeFormatterUtil {
     }
 
     private static List<PreparedJavaFile> prepareFiles(Map<String, String> files, JavaParser parser,
-        ImportOrderingStrategy orderingStrategy, Logger logger) {
+        ImportOrderingStrategy orderingStrategy, Logger logger, Function<String, String> existingSource) {
         List<PreparedJavaFile> prepared = new ArrayList<>(files.size());
         StringBuilder errors = new StringBuilder();
         for (Map.Entry<String, String> file : files.entrySet()) {
-            ParseResult<CompilationUnit> parsed = parser.parse(file.getValue());
-            if (!parsed.isSuccessful()) {
-                for (Problem problem : parsed.getProblems()) {
-                    appendDiagnosticError(errors, problem, file.getKey(), file.getValue(), logger);
-                }
-                if (parsed.getProblems().isEmpty()) {
-                    throw new IllegalStateException("JavaParser produced no compilation unit for " + file.getKey());
-                }
+            String name = file.getKey();
+            String source = file.getValue();
+            ParseResult<CompilationUnit> parsed = parseSource(parser, source, name, errors, logger);
+            if (parsed == null) {
                 continue;
             }
 
             try {
                 CompilationUnit compilationUnit = parsed.getResult().orElseThrow();
+                String existing = existingSource == null ? null : existingSource.apply(name);
+                if (existing != null) {
+                    ParseResult<CompilationUnit> parsedExisting
+                        = parseSource(parser, existing, name + " (existing)", errors, logger);
+                    if (parsedExisting == null) {
+                        continue;
+                    }
+                    boolean[] importsPrepared = { false };
+                    String merged
+                        = PartialUpdateHandler.merge(compilationUnit, parsedExisting.getResult().orElseThrow(),
+                            unit -> importsPrepared[0] = prepareMergedImports(unit, parser, orderingStrategy));
+                    if (merged != null) {
+                        source = merged;
+                        if (importsPrepared[0]) {
+                            prepared.add(new PreparedJavaFile(name, source,
+                                name.endsWith("module-info.java") && compilationUnit.getModule().isPresent()));
+                            continue;
+                        }
+                        parsed = parseSource(parser, source, name, errors, logger);
+                        if (parsed == null) {
+                            continue;
+                        }
+                        compilationUnit = parsed.getResult().orElseThrow();
+                    }
+                }
                 Set<String> usedNames = new HashSet<>();
                 compilationUnit.accept(IMPORT_USAGE_VISITOR, usedNames);
-                String source = file.getValue();
                 List<Integer> sourceLineStarts = lineStarts(source);
                 int tabSize = parser.getParserConfiguration().getTabSize();
                 List<Comment> comments = new ArrayList<>();
@@ -159,11 +188,10 @@ public final class CodeFormatterUtil {
                 }
                 String content
                     = reorderImports(source, compilationUnit, usedNames, orderingStrategy, tabSize, sourceLineStarts);
-                boolean moduleInfo
-                    = file.getKey().endsWith("module-info.java") && compilationUnit.getModule().isPresent();
-                prepared.add(new PreparedJavaFile(file.getKey(), content, moduleInfo));
+                boolean moduleInfo = name.endsWith("module-info.java") && compilationUnit.getModule().isPresent();
+                prepared.add(new PreparedJavaFile(name, content, moduleInfo));
             } catch (Exception e) {
-                throw formattingFailure(file.getKey(), file.getValue(), e, logger);
+                throw formattingFailure(name, source, e, logger);
             }
         }
 
@@ -171,6 +199,60 @@ public final class CodeFormatterUtil {
             throw new IllegalStateException("JavaParser encountered errors:\n" + errors);
         }
         return prepared;
+    }
+
+    private static ParseResult<CompilationUnit> parseSource(JavaParser parser, String source, String name,
+        StringBuilder errors, Logger logger) {
+        ParseResult<CompilationUnit> parsed = parser.parse(source);
+        if (parsed.isSuccessful()) {
+            return parsed;
+        }
+        for (Problem problem : parsed.getProblems()) {
+            appendDiagnosticError(errors, problem, name, source, logger);
+        }
+        if (parsed.getProblems().isEmpty()) {
+            throw new IllegalStateException("JavaParser produced no compilation unit for " + name);
+        }
+        return null;
+    }
+
+    private static boolean prepareMergedImports(CompilationUnit unit, JavaParser parser,
+        ImportOrderingStrategy orderingStrategy) {
+        if (unit.getImports().isEmpty()) {
+            return true;
+        }
+        // Merged ranges refer to two source files. Reparse only when comment placement needs fresh ranges.
+        if (unit.getImports()
+            .stream()
+            .anyMatch(declaration -> declaration.getComment().isPresent()
+                || !declaration.getAllContainedComments().isEmpty())) {
+            return false;
+        }
+        int firstImportLine = unit.getImports()
+            .stream()
+            .mapToInt(declaration -> declaration.getBegin().map(position -> position.line).orElse(0))
+            .min()
+            .orElse(0);
+        if (unit.getOrphanComments()
+            .stream()
+            .anyMatch(comment -> comment.getEnd().map(position -> position.line >= firstImportLine).orElse(true))) {
+            return false;
+        }
+        List<Comment> comments = unit.getAllContainedComments();
+        if (parser.getParserConfiguration().isAttributeComments()
+            && comments.stream()
+                .anyMatch(comment -> comment instanceof JavadocComment && comment.getCommentedNode().isEmpty())) {
+            return false;
+        }
+        Set<String> usedNames = new HashSet<>();
+        unit.accept(IMPORT_USAGE_VISITOR, usedNames);
+        for (Comment comment : comments) {
+            if (comment instanceof JavadocComment) {
+                collectJavadocReferences(((JavadocComment) comment).parse(), parser, usedNames);
+            }
+        }
+        unit.setImports(selectImports(unit, usedNames, orderingStrategy).sorted);
+        return true;
     }
 
     private static Set<Integer> documentedDeclarationOffsets(CompilationUnit compilationUnit, String source,
@@ -266,30 +348,9 @@ public final class CodeFormatterUtil {
             return file;
         }
 
-        String packageName = compilationUnit.getPackageDeclaration().map(p -> p.getNameAsString()).orElse("");
-        boolean[] retained = new boolean[imports.size()];
-        Set<String> distinct = new HashSet<>();
-        NodeList<ImportDeclaration> sorted = new NodeList<>();
-        for (int i = 0; i < imports.size(); i++) {
-            ImportDeclaration declaration = imports.get(i);
-            String name = declaration.getNameAsString();
-            int separator = name.lastIndexOf('.');
-            String qualifier = declaration.isAsterisk() ? name : name.substring(0, Math.max(0, separator));
-            String simpleName = name.substring(separator + 1);
-            boolean implicit = qualifier.equals("java.lang") || qualifier.equals(packageName);
-            if (!implicit
-                && (declaration.isAsterisk() || usedNames.contains(simpleName))
-                && distinct.add(importToString(declaration))) {
-                retained[i] = true;
-                sorted.add(declaration);
-            }
-        }
-
-        if (!sorted.isEmpty()) {
-            sorted = orderingStrategy.sortImports(sorted).get(0);
-        }
+        ImportSelection selection = selectImports(compilationUnit, usedNames, orderingStrategy);
         StringBuilder updated = new StringBuilder(file);
-        int nextImport = sorted.size() - 1;
+        int nextImport = selection.sorted.size() - 1;
         // Edit individual import ranges backwards so comments and declarations sharing a line remain intact.
         for (int i = imports.size() - 1; i >= 0; i--) {
             ImportDeclaration declaration = imports.get(i);
@@ -315,13 +376,51 @@ public final class CodeFormatterUtil {
                     }
                 }
             }
-            if (retained[i]) {
-                updated.replace(start, end, importToString(sorted.get(nextImport--)));
+            if (selection.retained[i]) {
+                updated.replace(start, end, importToString(selection.sorted.get(nextImport--)));
             } else {
                 updated.delete(start, unusedImportEnd(file, end));
             }
         }
         return updated.toString();
+    }
+
+    private static ImportSelection selectImports(CompilationUnit compilationUnit, Set<String> usedNames,
+        ImportOrderingStrategy orderingStrategy) {
+        NodeList<ImportDeclaration> imports = compilationUnit.getImports();
+        String packageName = compilationUnit.getPackageDeclaration().map(p -> p.getNameAsString()).orElse("");
+        boolean[] retained = new boolean[imports.size()];
+        Set<String> distinct = new HashSet<>();
+        NodeList<ImportDeclaration> sorted = new NodeList<>();
+        for (int i = 0; i < imports.size(); i++) {
+            ImportDeclaration declaration = imports.get(i);
+            String name = declaration.getNameAsString();
+            int separator = name.lastIndexOf('.');
+            String qualifier = declaration.isAsterisk() ? name : name.substring(0, Math.max(0, separator));
+            String simpleName = name.substring(separator + 1);
+            boolean implicit = qualifier.equals("java.lang") || qualifier.equals(packageName);
+            if (!implicit
+                && (declaration.isAsterisk() || usedNames.contains(simpleName))
+                && distinct.add(importToString(declaration))) {
+                retained[i] = true;
+                sorted.add(declaration);
+            }
+        }
+
+        if (!sorted.isEmpty()) {
+            sorted = orderingStrategy.sortImports(sorted).get(0);
+        }
+        return new ImportSelection(retained, sorted);
+    }
+
+    private static final class ImportSelection {
+        private final boolean[] retained;
+        private final NodeList<ImportDeclaration> sorted;
+
+        private ImportSelection(boolean[] retained, NodeList<ImportDeclaration> sorted) {
+            this.retained = retained;
+            this.sorted = sorted;
+        }
     }
 
     private static List<Integer> lineStarts(String source) {

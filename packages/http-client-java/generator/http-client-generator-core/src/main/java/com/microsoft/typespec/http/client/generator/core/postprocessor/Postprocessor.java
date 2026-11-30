@@ -9,7 +9,6 @@ import com.microsoft.typespec.http.client.generator.core.extension.base.util.Fil
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.JavaSettings;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.NewPlugin;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.PluginLogger;
-import com.microsoft.typespec.http.client.generator.core.partialupdate.util.PartialUpdateHandler;
 import com.microsoft.typespec.http.client.generator.core.postprocessor.implementation.CodeFormatterUtil;
 import io.clientcore.core.serialization.json.JsonReader;
 import java.io.File;
@@ -26,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaCompiler;
@@ -128,10 +128,12 @@ public class Postprocessor {
         BiConsumer<String, String> writeFile) {
         JavaSettings settings = JavaSettings.getInstance();
         if (settings.isHandlePartialUpdate()) {
-            handlePartialUpdate(javaFiles, plugin, logger);
+            logger.info("Begin handle partial update...");
+            CodeFormatterUtil.formatCode(javaFiles, writeFile, logger, existingSourceReader(javaFiles, plugin));
+            logger.info("Finish handle partial update.");
+        } else {
+            CodeFormatterUtil.formatCode(javaFiles, writeFile, logger);
         }
-
-        CodeFormatterUtil.formatCode(javaFiles, writeFile, logger);
     }
 
     private static String getReadme(NewPlugin plugin) {
@@ -200,13 +202,11 @@ public class Postprocessor {
         }
     }
 
-    private static void handlePartialUpdate(Map<String, String> fileContents, NewPlugin plugin, Logger logger) {
-        logger.info("Begin handle partial update...");
+    private static Function<String, String> existingSourceReader(Map<String, String> fileContents, NewPlugin plugin) {
         // Non-Java batches do not need project metadata. Check before resolving paths, which can require settings
         // and plugin callbacks that are unavailable or unnecessary when there is nothing to merge.
         if (fileContents.keySet().stream().noneMatch(path -> path.endsWith(".java"))) {
-            logger.info("Finish handle partial update.");
-            return;
+            return path -> null;
         }
         // The output location is invariant across this batch. Resolve it once, including any plugin/readme lookup,
         // rather than repeating configuration access and directory checks for every generated Java file.
@@ -217,26 +217,19 @@ public class Postprocessor {
             projectBaseDirectoryPath = new File(getBaseDirectory(plugin)).getParent();
         }
         final String baseDirectory = projectBaseDirectoryPath;
-        // handle partial update
-        // currently only support add additional interface or overload a generated method in sync and async client
-        fileContents.replaceAll((path, generatedFileContent) -> {
-            if (path.endsWith(".java")) { // only handle for .java file
+        return path -> {
+            if (path.endsWith(".java")) {
                 Path existingFilePath = Paths.get(baseDirectory, path);
-                // check if existingFile exists, if not, no need to handle partial update
                 if (Files.exists(existingFilePath)) {
                     try {
-                        String existingFileContent = Files.readString(existingFilePath);
-                        return PartialUpdateHandler.handlePartialUpdateForFile(generatedFileContent,
-                            existingFileContent);
+                        return Files.readString(existingFilePath);
                     } catch (IOException e) {
-                        logger.error("Unable to get content from file path", e);
-                        throw new UncheckedIOException(e);
+                        throw new UncheckedIOException("Unable to read existing file " + existingFilePath, e);
                     }
                 }
             }
-            return generatedFileContent;
-        });
-        logger.info("Finish handle partial update.");
+            return null;
+        };
     }
 
     private static void compileCustomization(Path sourcePath, Path classesPath) throws IOException {
