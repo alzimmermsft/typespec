@@ -14,30 +14,56 @@ import com.microsoft.typespec.http.client.generator.core.model.clientmodel.Param
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ProxyMethodParameter;
 import com.microsoft.typespec.http.client.generator.core.util.MethodUtil;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 final class ClientMethodParameterProcessor {
+    private final Request request;
+    private final boolean isProtocolMethod;
+    private final List<Parameter> parameters;
+    private final Set<Parameter> signatureParameters;
+    private final boolean jsonPatch;
+    private ClientMethodParametersDetails binaryDataPlan;
+    private ClientMethodParametersDetails defaultPlan;
 
-    static ClientMethodParametersDetails process(Request request, boolean mapFluxByteBufferToBinaryData,
-        boolean isProtocolMethod) {
+    ClientMethodParameterProcessor(Request request, boolean isProtocolMethod) {
+        this.request = request;
+        this.isProtocolMethod = isProtocolMethod;
+        this.parameters = getCodeModelParameters(request, isProtocolMethod);
+        this.signatureParameters = new HashSet<>(request.getSignatureParameters());
+        this.jsonPatch = MethodUtil.isContentTypeInRequest(request, "application/json-patch+json");
+    }
 
-        final List<Parameter> codeModelParameters = getCodeModelParameters(request, isProtocolMethod);
+    ClientMethodParametersDetails plan(boolean mapFluxByteBufferToBinaryData) {
+        if (mapFluxByteBufferToBinaryData) {
+            if (binaryDataPlan == null) {
+                binaryDataPlan = process(true);
+            }
+            return binaryDataPlan;
+        }
+        if (defaultPlan == null) {
+            defaultPlan = process(false);
+        }
+        return defaultPlan;
+    }
+
+    private ClientMethodParametersDetails process(boolean mapFluxByteBufferToBinaryData) {
         final List<ParametersTuple> parametersTuples = new ArrayList<>();
         final List<String> requiredNullableParameterExpressions = new ArrayList<>();
         final Map<String, String> validateParameterExpressions = new LinkedHashMap<>();
-        final boolean isJsonPatch = MethodUtil.isContentTypeInRequest(request, "application/json-patch+json");
 
         final ParametersTransformationProcessor transformationProcessor
             = new ParametersTransformationProcessor(isProtocolMethod);
-        for (Parameter codeModelParameter : codeModelParameters) {
-            final ClientMethodParameter clientMethodParameter = toClientMethodParameter(codeModelParameter, isJsonPatch,
+        for (Parameter codeModelParameter : parameters) {
+            final ClientMethodParameter clientMethodParameter = toClientMethodParameter(codeModelParameter, jsonPatch,
                 mapFluxByteBufferToBinaryData, isProtocolMethod);
             final ParametersTuple tuple = new ParametersTuple(codeModelParameter, clientMethodParameter);
-            if (request.getSignatureParameters().contains(codeModelParameter)) {
+            if (signatureParameters.contains(codeModelParameter)) {
                 parametersTuples.add(tuple);
             }
             transformationProcessor.addParameter(tuple);

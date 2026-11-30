@@ -148,12 +148,16 @@ public class ClientMethodMapper implements IMapper<Operation, List<ClientMethod>
 
         for (Request request : requests) {
             final List<ProxyMethod> proxyMethods = proxyMethodsMap.get(request);
+            ClientMethodParameterProcessor parameterProcessor = null;
             for (ProxyMethod proxyMethod : proxyMethods) {
                 if (proxyMethod.getImplementation() != null) {
                     continue;
                 }
-                final ClientMethodParametersDetails paramsDetails = ClientMethodParameterProcessor.process(request,
-                    proxyMethod.hasParameterOfType(ClassType.BINARY_DATA), isProtocolMethod);
+                if (parameterProcessor == null) {
+                    parameterProcessor = new ClientMethodParameterProcessor(request, isProtocolMethod);
+                }
+                final ClientMethodParametersDetails paramsDetails
+                    = parameterProcessor.plan(proxyMethod.hasParameterOfType(ClassType.BINARY_DATA));
 
                 final ClientMethod baseMethod = builder.proxyMethod(proxyMethod)
                     .parameters(paramsDetails.getClientMethodParameters())

@@ -4,7 +4,6 @@
 package com.microsoft.typespec.http.client.generator.core.mapper;
 
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Parameter;
-import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Request;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ClientMethod;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ClientMethodParameter;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.MethodPageDetails;
@@ -16,7 +15,7 @@ import java.util.stream.Stream;
 
 /**
  * Holds the details of the parameters for a {@link ClientMethod}, produced by
- * {@link ClientMethodParameterProcessor#process(Request, boolean, boolean)}.
+ * {@link ClientMethodParameterProcessor#plan(boolean)}.
  */
 final class ClientMethodParametersDetails {
     /**
