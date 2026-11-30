@@ -17,9 +17,7 @@ import com.microsoft.typespec.http.client.generator.core.model.clientmodel.Itera
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ListType;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.MethodPageDetails;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ModelPropertySegment;
-import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ParameterMapping;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ParameterSynthesizedOrigin;
-import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ParameterTransformation;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.PrimitiveType;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ProxyMethod;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ProxyMethodParameter;
@@ -31,6 +29,7 @@ import com.microsoft.typespec.http.client.generator.core.model.javamodel.JavaJav
 import com.microsoft.typespec.http.client.generator.core.model.javamodel.JavaType;
 import com.microsoft.typespec.http.client.generator.core.model.javamodel.JavaVisibility;
 import com.microsoft.typespec.http.client.generator.core.template.ClientMethodTemplate;
+import com.microsoft.typespec.http.client.generator.core.template.ParameterTransformationTemplate;
 import com.microsoft.typespec.http.client.generator.core.util.CodeNamer;
 import com.microsoft.typespec.http.client.generator.core.util.CollectionFormat;
 import com.microsoft.typespec.http.client.generator.core.util.ExperimentalAnnotationUtil;
@@ -238,120 +237,7 @@ public class ClientCoreClientMethodTemplate extends ClientMethodTemplate {
      */
     protected static void applyParameterTransformations(JavaBlock function, ClientMethod clientMethod,
         JavaSettings settings) {
-        for (ParameterTransformation transformation : clientMethod.getParameterTransformations().asList()) {
-            if (!transformation.hasMappings()) {
-                // the case that this flattened parameter is not original parameter from any other parameters
-                ClientMethodParameter outParameter = transformation.getOutParameter();
-                if (outParameter.isRequired() && outParameter.getClientType() instanceof ClassType) {
-                    function.line("%1$s %2$s = new %1$s();", outParameter.getClientType(), outParameter.getName());
-                } else {
-                    function.line("%1$s %2$s = null;", outParameter.getClientType(), outParameter.getName());
-                }
-
-                // TODO (alzimmer): Should this break here? What if there are subsequent method transformation details?
-                break;
-            }
-
-            String nullCheck = transformation.getOptionalInMappings().map(m -> {
-                ClientMethodParameter parameter = m.getInParameter();
-
-                String parameterName;
-                if (!parameter.isFromClient()) {
-                    parameterName = parameter.getName();
-                } else {
-                    parameterName = m.getInParameterProperty().getName();
-                }
-
-                return parameterName + " != null";
-            }).collect(Collectors.joining(" || "));
-
-            boolean conditionalAssignment = !nullCheck.isEmpty()
-                && !transformation.getOutParameter().isRequired()
-                && !clientMethod.getOnlyRequiredParameters();
-
-            // Use a mutable internal variable, leave the original name for effectively final variable
-            String outParameterName = conditionalAssignment
-                ? transformation.getOutParameter().getName() + "Internal"
-                : transformation.getOutParameter().getName();
-            if (conditionalAssignment) {
-                function.line(transformation.getOutParameter().getClientType() + " " + outParameterName + " = null;");
-                function.line("if (" + nullCheck + ") {");
-                function.increaseIndent();
-            }
-
-            IType transformationOutputParameterModelType = transformation.getOutParameter().getClientType();
-            boolean generatedCompositeType = false;
-            if (transformationOutputParameterModelType instanceof ClassType) {
-                generatedCompositeType = ((ClassType) transformationOutputParameterModelType).getPackage()
-                    .startsWith(settings.getPackage());
-            }
-            if (generatedCompositeType
-                && transformation.getMappings()
-                    .stream()
-                    .anyMatch(
-                        m -> m.getOutParameterPropertyName() != null && !m.getOutParameterPropertyName().isEmpty())) {
-                String transformationOutputParameterModelCompositeTypeName
-                    = transformationOutputParameterModelType.toString();
-
-                List<String> requiredParams = transformation.getMappings()
-                    .stream()
-                    .filter(parameterMapping -> parameterMapping.getOutParameterProperty() != null
-                        && parameterMapping.getOutParameterProperty().isRequired())
-                    .map(requiredParameterMapping -> requiredParameterMapping.getInParameter().getName())
-                    .collect(Collectors.toList());
-
-                function.line("%s%s = new %s(%s);",
-                    !conditionalAssignment ? transformation.getOutParameter().getClientType() + " " : "",
-                    outParameterName, transformationOutputParameterModelCompositeTypeName,
-                    String.join(", ", requiredParams));
-            }
-
-            for (ParameterMapping mapping : transformation.getMappings()) {
-                if (mapping.getOutParameterProperty() != null && mapping.getOutParameterProperty().isRequired()) {
-                    continue;
-                }
-                String inputPath;
-                if (mapping.getInParameterProperty() != null) {
-                    inputPath = mapping.getInParameter().getName() + "."
-                        + CodeNamer.getModelNamer().modelPropertyGetterName(mapping.getInParameterProperty()) + "()";
-                } else {
-                    inputPath = mapping.getInParameter().getName();
-                }
-
-                if (clientMethod.getOnlyRequiredParameters() && !mapping.getInParameter().isRequired()) {
-                    inputPath = "null";
-                }
-
-                String getMapping;
-                if (mapping.getOutParameterPropertyName() != null) {
-                    getMapping = String.format(".%s(%s)",
-                        CodeNamer.getModelNamer().modelPropertySetterName(mapping.getOutParameterPropertyName()),
-                        inputPath);
-                } else {
-                    getMapping = " = " + inputPath;
-                }
-
-                function.line("%s%s%s;",
-                    !conditionalAssignment && !generatedCompositeType
-                        ? transformation.getOutParameter().getClientType() + " "
-                        : "",
-                    outParameterName, getMapping);
-            }
-
-            if (conditionalAssignment) {
-                function.decreaseIndent();
-                function.line("}");
-
-                String name = transformation.getOutParameter().getName();
-                if (clientMethod.getParameters()
-                    .stream()
-                    .anyMatch(param -> param.getName().equals(transformation.getOutParameter().getName()))) {
-                    name = name + "Local";
-                }
-                function.line(
-                    transformation.getOutParameter().getClientType() + " " + name + " = " + outParameterName + ";");
-            }
-        }
+        ParameterTransformationTemplate.write(function, clientMethod, settings, true);
     }
 
     /**
