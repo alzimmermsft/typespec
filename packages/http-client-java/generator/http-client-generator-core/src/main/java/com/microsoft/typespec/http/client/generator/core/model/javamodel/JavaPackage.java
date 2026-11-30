@@ -50,6 +50,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -68,7 +69,7 @@ public class JavaPackage {
 
     private final JavaFileFactory javaFileFactory;
 
-    private final Set<String> filePaths = new LinkedHashSet<>();
+    private final Set<Path> filePaths = new LinkedHashSet<>();
 
     public JavaPackage(NewPlugin host) {
         this.settings = JavaSettings.getInstance();
@@ -99,7 +100,7 @@ public class JavaPackage {
         int separator = fullName.lastIndexOf('.');
         String name = fullName.substring(separator + 1);
         JavaFile javaFile = javaFileFactory.createSourceFile(fullName.substring(0, separator), name);
-        if (filePaths.contains(javaFile.getFilePath())) {
+        if (filePaths.contains(normalizePath(javaFile.getFilePath()))) {
             throw new IllegalArgumentException(
                 "experimental-annotation conflicts with a generated Java type: " + fullName);
         }
@@ -132,7 +133,7 @@ public class JavaPackage {
         var serializerType = SseUtil.requireSseMetadata(baseModel).getSerializerType();
         JavaFile serializerFile
             = javaFileFactory.createSourceFile(serializerType.getPackage(), serializerType.getName());
-        if (filePaths.contains(serializerFile.getFilePath())) {
+        if (filePaths.contains(normalizePath(serializerFile.getFilePath()))) {
             throw new IllegalStateException("SSE generated source file '" + serializerFile.getFilePath()
                 + "' conflicts with another generated source file.");
         }
@@ -259,7 +260,7 @@ public class JavaPackage {
     public final void addPom(String name, Pom pom) {
         XmlFile xmlFile = new XmlFile(name, new XmlFile.Options().setIndent(2));
         Templates.getPomTemplate().write(pom, xmlFile);
-        this.checkDuplicateFile(xmlFile.getFilePath());
+        registerOutputPath(xmlFile.getFilePath());
         xmlFiles.add(xmlFile);
     }
 
@@ -282,16 +283,19 @@ public class JavaPackage {
     }
 
     protected void addJavaFile(JavaFile javaFile) {
-        this.checkDuplicateFile(javaFile.getFilePath());
-        filePaths.add(javaFile.getFilePath());
+        registerOutputPath(javaFile.getFilePath());
         javaFiles.add(javaFile);
+    }
+
+    protected void addTextFile(TextFile textFile) {
+        registerOutputPath(textFile.getFilePath());
+        textFiles.add(textFile);
     }
 
     public void addProtocolExamples(ProtocolExample protocolExample) {
         JavaFile javaFile
             = javaFileFactory.createSampleFile(settings.getPackage("generated"), protocolExample.getFilename());
         Templates.getProtocolSampleTemplate().write(protocolExample, javaFile);
-        this.checkDuplicateFile(javaFile.getFilePath());
         addJavaFile(javaFile);
     }
 
@@ -299,14 +303,12 @@ public class JavaPackage {
         JavaFile javaFile
             = javaFileFactory.createSampleFile(settings.getPackage("generated"), clientMethodExample.getFilename());
         Templates.getClientMethodSampleTemplate().write(clientMethodExample, javaFile);
-        this.checkDuplicateFile(javaFile.getFilePath());
         addJavaFile(javaFile);
     }
 
     public void addProtocolExamplesBlank() {
         JavaFile javaFile = javaFileFactory.createSampleFile(settings.getPackage(), "ReadmeSamples");
         new ProtocolSampleBlankTemplate().write(null, javaFile);
-        this.checkDuplicateFile(javaFile.getFilePath());
         addJavaFile(javaFile);
     }
 
@@ -314,7 +316,6 @@ public class JavaPackage {
         JavaFile javaFile
             = javaFileFactory.createTestFile(testContext.getPackageName(), testContext.getTestBaseClassName());
         ProtocolTestBaseTemplate.getInstance().write(testContext, javaFile);
-        this.checkDuplicateFile(javaFile.getFilePath());
         addJavaFile(javaFile);
     }
 
@@ -322,7 +323,6 @@ public class JavaPackage {
         String className = testContext.getTestCase().getFilename() + "Tests";
         JavaFile javaFile = javaFileFactory.createTestFile(testContext.getPackageName(), className);
         ProtocolTestTemplate.getInstance().write(testContext, javaFile);
-        this.checkDuplicateFile(javaFile.getFilePath());
         addJavaFile(javaFile);
     }
 
@@ -330,7 +330,6 @@ public class JavaPackage {
         String className = testContext.getTestCase().getFilename() + "Tests";
         JavaFile javaFile = javaFileFactory.createTestFile(testContext.getPackageName(), className);
         ClientMethodTestTemplate.getInstance().write(testContext, javaFile);
-        this.checkDuplicateFile(javaFile.getFilePath());
         addJavaFile(javaFile);
     }
 
@@ -362,20 +361,17 @@ public class JavaPackage {
 
     public void addReadmeMarkdown(Project project) {
         TextFile textFile = new TextFile("README.md", new ReadmeTemplate().write(project));
-        this.checkDuplicateFile(textFile.getFilePath());
-        textFiles.add(textFile);
+        addTextFile(textFile);
     }
 
     public void addChangelogMarkdown(Project project) {
         TextFile textFile = new TextFile("CHANGELOG.md", new ChangelogTemplate().write(project));
-        this.checkDuplicateFile(textFile.getFilePath());
-        textFiles.add(textFile);
+        addTextFile(textFile);
     }
 
     public void addTestProxyAssetsJson(Project project) {
         TextFile textFile = new TextFile("assets.json", new TestProxyAssetsTemplate().write(project));
-        this.checkDuplicateFile(textFile.getFilePath());
-        textFiles.add(textFile);
+        addTextFile(textFile);
     }
 
     public final void addGraalVmConfig(String groupId, String artifactId, GraalVmConfig graalVmConfig) {
@@ -383,16 +379,16 @@ public class JavaPackage {
 
         TextFile proxyConfigFile
             = new TextFile(Paths.get(metaInfPath, "proxy-config.json").toString(), graalVmConfig.toProxyConfigJson());
-        textFiles.add(proxyConfigFile);
+        addTextFile(proxyConfigFile);
 
         TextFile reflectConfigFile = new TextFile(Paths.get(metaInfPath, "reflect-config.json").toString(),
             graalVmConfig.toReflectConfigJson());
-        textFiles.add(reflectConfigFile);
+        addTextFile(reflectConfigFile);
 
         if (graalVmConfig.generateResourceConfig()) {
             TextFile resourceConfigFile = new TextFile(Paths.get(metaInfPath, "resource-config.json").toString(),
                 graalVmConfig.toResourceConfigJson(artifactId));
-            textFiles.add(resourceConfigFile);
+            addTextFile(resourceConfigFile);
         }
     }
 
@@ -401,7 +397,6 @@ public class JavaPackage {
             = javaFileFactory.createSourceFile(settings.getPackage(settings.getImplementationSubpackage()),
                 ClientModelUtil.JSON_MERGE_PATCH_HELPER_CLASS_NAME);
         Templates.getJsonMergePatchHelperTemplate().write(models, javaFile);
-        this.checkDuplicateFile(javaFile.getFilePath());
         addJavaFile(javaFile);
     }
 
@@ -410,8 +405,7 @@ public class JavaPackage {
             + (suffix == null ? "" : "_" + suffix) + ".json";
         try {
             TextFile textFile = new TextFile(filePath, typeSpecMetadata.toJsonString());
-            this.checkDuplicateFile(textFile.getFilePath());
-            textFiles.add(textFile);
+            addTextFile(textFile);
         } catch (IOException e) {
             logger.warn("Failed to write metadata file {}", filePath);
         }
@@ -424,15 +418,20 @@ public class JavaPackage {
      * @return true if there is a file with the same name already generated, false otherwise.
      */
     protected boolean checkDuplicateFile(String filePath) {
-        if (filePaths.contains(filePath)) {
-            /*
-             * Originally, we want to fail the codegen if we see file of duplicate name generated.
-             * However, there is later cases that we decided to delay the decision to the function calling it.
-             * E.g. code to generate unit tests can just skip that file of duplicate name.
-             */
-            logger.warn(String.format("Name conflict for output file '%1$s'.", filePath));
+        if (filePaths.contains(normalizePath(filePath))) {
+            logger.warn("Skipping optional duplicate output file '{}'.", filePath);
             return true;
         }
         return false;
+    }
+
+    private void registerOutputPath(String filePath) {
+        if (!filePaths.add(normalizePath(filePath))) {
+            throw new IllegalStateException("Multiple producers for generated file: " + filePath);
+        }
+    }
+
+    private static Path normalizePath(String filePath) {
+        return Path.of(filePath).normalize();
     }
 }

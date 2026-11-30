@@ -45,20 +45,17 @@ public class FluentJavaPackage extends JavaPackage {
 
     public void addReadmeMarkdown(FluentProject project) {
         TextFile textFile = new TextFile("README.md", new ReadmeTemplate().write(project));
-        this.checkDuplicateFile(textFile.getFilePath());
-        textFiles.add(textFile);
+        addTextFile(textFile);
     }
 
     public void addChangelogMarkdown(Changelog changelog) {
         TextFile textFile = new TextFile("CHANGELOG.md", new ChangelogTemplate().write(changelog));
-        this.checkDuplicateFile(textFile.getFilePath());
-        textFiles.add(textFile);
+        addTextFile(textFile);
     }
 
     public final void addSampleMarkdown(List<FluentExample> examples, List<JavaFile> sampleJavaFiles) {
         TextFile textFile = new TextFile("SAMPLE.md", new SampleTemplate().write(examples, sampleJavaFiles));
-        this.checkDuplicateFile(textFile.getFilePath());
-        textFiles.add(textFile);
+        addTextFile(textFile);
     }
 
     public final void addFluentResourceModel(FluentResourceModel model) {
