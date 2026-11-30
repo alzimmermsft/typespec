@@ -77,6 +77,12 @@ public class JavaEnum {
         addNewLine = true;
     }
 
+    public final void privateStaticFinalVariable(String declaration) {
+        addExpectedSemicolonAndNewLine();
+        contents.line("private static final " + declaration + ";");
+        addNewLine = true;
+    }
+
     public final void constructor(String constructorSignature, Consumer<JavaBlock> constructor) {
         addExpectedSemicolonAndNewLine();
         contents.block(constructorSignature, constructor);

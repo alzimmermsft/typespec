@@ -20,6 +20,7 @@ import com.microsoft.typespec.http.client.generator.core.util.CodeNamer;
 import com.microsoft.typespec.http.client.generator.core.util.ExperimentalAnnotationUtil;
 import io.clientcore.core.utils.CoreUtils;
 import java.io.IOException;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -169,6 +170,8 @@ public class EnumTemplate implements IJavaTemplate<EnumType, JavaFile> {
 
             // This will be 'from*'.
             String converterName = enumType.getFromMethodName();
+            String lookupValues = fixedEnumLookupName(enumType);
+            enumBlock.privateStaticFinalVariable(enumName + "[] " + lookupValues + " = values()");
 
             enumBlock.javadocComment("The actual serialized value for a " + enumName + " instance.");
             enumBlock.privateFinalMemberVariable(typeName, "value");
@@ -190,8 +193,7 @@ public class EnumTemplate implements IJavaTemplate<EnumType, JavaFile> {
                 if (elementType.isNullable()) {
                     function.ifBlock("value == null", ifAction -> ifAction.methodReturn("null"));
                 }
-                function.line(enumName + "[] items = " + enumName + ".values();");
-                function.block("for (" + enumName + " item : items)", foreachBlock -> foreachBlock
+                function.block("for (" + enumName + " item : " + lookupValues + ")", foreachBlock -> foreachBlock
                     .ifBlock(createEnumJsonCreatorIfCheck(enumType), ifBlock -> ifBlock.methodReturn("item")));
                 function.methodReturn("null");
             });
@@ -220,6 +222,16 @@ public class EnumTemplate implements IJavaTemplate<EnumType, JavaFile> {
     private void addExperimentalImports(Set<String> imports, EnumType enumType) {
         ExperimentalAnnotationUtil.addImportsTo(imports, enumType.getApiMetadata());
         enumType.getValues().forEach(value -> ExperimentalAnnotationUtil.addImportsTo(imports, value.getApiMetadata()));
+    }
+
+    private static String fixedEnumLookupName(EnumType enumType) {
+        Set<String> names = new HashSet<>();
+        enumType.getValues().forEach(value -> names.add(value.getName()));
+        String field = "LOOKUP_VALUES";
+        while (names.contains(field)) {
+            field += "_";
+        }
+        return field;
     }
 
     private void writeExpandableEnumInterface(EnumType enumType, JavaFile javaFile, JavaSettings settings) {
