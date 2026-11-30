@@ -96,6 +96,9 @@ final class GeneratedOutput implements AutoCloseable {
     private void publish(Path path) throws IOException {
         Path destination = output.resolve(path);
         Path source = staging.resolve(path);
+        if (Files.isRegularFile(destination) && Files.mismatch(source, destination) == -1) {
+            return;
+        }
         Files.createDirectories(destination.getParent());
         try {
             Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
