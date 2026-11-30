@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.core.mapper;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Client;
 import com.microsoft.typespec.http.client.generator.core.util.ClientModelUtil;
 import com.microsoft.typespec.http.client.generator.core.util.SchemaUtil;
@@ -11,14 +12,13 @@ import com.microsoft.typespec.http.client.generator.core.util.SchemaUtil;
  * Mapper entry point for TypeSpec-specific method group customizations.
  */
 public class TypeSpecMethodGroupMapper extends MethodGroupMapper {
-    private static final TypeSpecMethodGroupMapper INSTANCE = new TypeSpecMethodGroupMapper();
 
     protected TypeSpecMethodGroupMapper() {
         super();
     }
 
     public static TypeSpecMethodGroupMapper getInstance() {
-        return INSTANCE;
+        return GenerationContext.getOrCreate(TypeSpecMethodGroupMapper.class, TypeSpecMethodGroupMapper::new);
     }
 
     @Override

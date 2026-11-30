@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.mgmt.mapper;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Operation;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.JavaSettings;
 import com.microsoft.typespec.http.client.generator.core.mapper.ClientMethodMapper;
@@ -21,10 +22,8 @@ import java.util.stream.Collectors;
 
 public class FluentClientMethodMapper extends ClientMethodMapper {
 
-    private static final FluentClientMethodMapper INSTANCE = new FluentClientMethodMapper();
-
     public static FluentClientMethodMapper getInstance() {
-        return INSTANCE;
+        return GenerationContext.getOrCreate(FluentClientMethodMapper.class, FluentClientMethodMapper::new);
     }
 
     @Override

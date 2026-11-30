@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.core.model.clientmodel;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.util.ClientModelUtil;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -13,7 +14,6 @@ import java.util.Map;
  * The collection of all client models stored for inheritance lookup.
  */
 public class ClientModels {
-    private static final ClientModels INSTANCE = new ClientModels();
     private final Map<String, ClientModel> nameMap = new LinkedHashMap<>();
 
 //    private final Map<String, ArrayList<ClientModel>> derivedTypesMap = new HashMap<String, ArrayList<ClientModel>>();
@@ -25,7 +25,7 @@ public class ClientModels {
     }
 
     public static ClientModels getInstance() {
-        return INSTANCE;
+        return GenerationContext.getOrCreate(ClientModels.class, ClientModels::new);
     }
 
     /**

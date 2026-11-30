@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.core.mapper.clientcore;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.Javagen;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Operation;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Parameter;
@@ -46,13 +47,12 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 
 public class ClientCoreProxyMethodMapper extends ProxyMethodMapper {
-    private static final ClientCoreProxyMethodMapper INSTANCE = new ClientCoreProxyMethodMapper();
 
     private ClientCoreProxyMethodMapper() {
     }
 
     public static ClientCoreProxyMethodMapper getInstance() {
-        return INSTANCE;
+        return GenerationContext.getOrCreate(ClientCoreProxyMethodMapper.class, ClientCoreProxyMethodMapper::new);
     }
 
     private final Logger logger = new PluginLogger(Javagen.getPluginInstance(), ProxyMethodMapper.class);

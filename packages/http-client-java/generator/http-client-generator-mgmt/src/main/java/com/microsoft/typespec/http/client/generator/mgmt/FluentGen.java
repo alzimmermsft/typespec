@@ -86,7 +86,6 @@ public class FluentGen extends Javagen {
         super(connection, plugin, sessionId);
         instance = this;
         Javagen.instance = this;
-        ClientModelUtil.setGetClientModelFunction(FluentUtils::getClientModel);
     }
 
     public static FluentGen getPluginInstance() {
@@ -164,6 +163,7 @@ public class FluentGen extends Javagen {
     }
 
     protected Client handleMap(CodeModel codeModel) {
+        ClientModelUtil.setGetClientModelFunction(FluentUtils::getClientModel);
         JavaSettings settings = JavaSettings.getInstance();
         FluentStatic.setFluentJavaSettings(getFluentJavaSettings());
 

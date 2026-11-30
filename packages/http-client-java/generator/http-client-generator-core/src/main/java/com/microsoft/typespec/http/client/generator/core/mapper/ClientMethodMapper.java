@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.core.mapper;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.ConvenienceApi;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Operation;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Request;
@@ -40,7 +41,6 @@ import java.util.stream.Stream;
  * A mapper that maps an {@link Operation} to a lit of {@link ClientMethod ClientMethods}.
  */
 public class ClientMethodMapper implements IMapper<Operation, List<ClientMethod>> {
-    private static final ClientMethodMapper INSTANCE = new ClientMethodMapper();
     private final Map<CacheKey, List<ClientMethod>> parsed = new ConcurrentHashMap<>();
 
     private static class CacheKey {
@@ -80,7 +80,7 @@ public class ClientMethodMapper implements IMapper<Operation, List<ClientMethod>
      * @return The global {@link ClientMethodMapper} instance.
      */
     public static ClientMethodMapper getInstance() {
-        return INSTANCE;
+        return GenerationContext.getOrCreate(ClientMethodMapper.class, ClientMethodMapper::new);
     }
 
     @Override

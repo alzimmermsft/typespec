@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.core.util;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.ApiVersion;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Client;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.CodeModel;
@@ -431,8 +432,9 @@ public class ClientModelUtil {
         return Arrays.asList(values);
     }
 
-    private static Function<String, ClientModel> getClientModelFunction
-        = name -> ClientModels.getInstance().getModel(name);
+    private static final class ModelLookup {
+        Function<String, ClientModel> lookup = name -> ClientModels.getInstance().getModel(name);
+    }
 
     /**
      * Replace the default function of getting ClientModel by name.
@@ -443,7 +445,7 @@ public class ClientModelUtil {
      * @param function the function of getting ClientModel by name
      */
     public static void setGetClientModelFunction(Function<String, ClientModel> function) {
-        getClientModelFunction = function;
+        GenerationContext.getOrCreate(ModelLookup.class, ModelLookup::new).lookup = function;
     }
 
     /**
@@ -453,7 +455,7 @@ public class ClientModelUtil {
      * @return the ClientModel instance. <code>null</code> if not found.
      */
     public static ClientModel getClientModel(String name) {
-        return getClientModelFunction.apply(name);
+        return GenerationContext.getOrCreate(ModelLookup.class, ModelLookup::new).lookup.apply(name);
     }
 
     /**

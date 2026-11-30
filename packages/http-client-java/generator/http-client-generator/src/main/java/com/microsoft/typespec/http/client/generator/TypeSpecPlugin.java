@@ -34,6 +34,7 @@ import io.clientcore.core.utils.IOExceptionCheckedFunction;
 import java.io.OutputStream;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -243,35 +244,37 @@ public class TypeSpecPlugin extends Javagen {
         LOGGER.info("Write file: {}", outputFile.toAbsolutePath());
     }
 
-    private static final Map<String, Object> SETTINGS_MAP = new LinkedHashMap<>();
+    private final Map<String, Object> settingsMap;
 
-    static {
-        SETTINGS_MAP.put("data-plane", true);
+    private static Map<String, Object> defaultSettings() {
+        Map<String, Object> defaults = new LinkedHashMap<>();
+        defaults.put("data-plane", true);
 
-        SETTINGS_MAP.put("sdk-integration", true);
-        SETTINGS_MAP.put("regenerate-pom", true);
+        defaults.put("sdk-integration", true);
+        defaults.put("regenerate-pom", true);
 
-        SETTINGS_MAP.put("license-header", "MICROSOFT_MIT_SMALL_TYPESPEC");
-        SETTINGS_MAP.put("generate-client-interfaces", false);
-        SETTINGS_MAP.put("generate-client-as-impl", true);
-        SETTINGS_MAP.put("generate-sync-async-clients", true);
-        SETTINGS_MAP.put("generate-builder-per-client", false);
-        SETTINGS_MAP.put("sync-methods", "all");
-        SETTINGS_MAP.put("enable-sync-stack", true);
-        SETTINGS_MAP.put("enable-page-size", true);
+        defaults.put("license-header", "MICROSOFT_MIT_SMALL_TYPESPEC");
+        defaults.put("generate-client-interfaces", false);
+        defaults.put("generate-client-as-impl", true);
+        defaults.put("generate-sync-async-clients", true);
+        defaults.put("generate-builder-per-client", false);
+        defaults.put("sync-methods", "all");
+        defaults.put("enable-sync-stack", true);
+        defaults.put("enable-page-size", true);
 
-        SETTINGS_MAP.put("polling", new LinkedHashMap<String, Object>());
+        defaults.put("polling", new LinkedHashMap<String, Object>());
 
-        SETTINGS_MAP.put("client-logger", true);
-        SETTINGS_MAP.put("required-fields-as-ctor-args", true);
-        SETTINGS_MAP.put("required-parameter-client-methods", true);
-        SETTINGS_MAP.put("generic-response-type", true);
-        SETTINGS_MAP.put("output-model-immutable", true);
-        SETTINGS_MAP.put("client-flattened-annotation-target", "disabled");
-        SETTINGS_MAP.put("disable-required-property-annotation", true);
+        defaults.put("client-logger", true);
+        defaults.put("required-fields-as-ctor-args", true);
+        defaults.put("required-parameter-client-methods", true);
+        defaults.put("generic-response-type", true);
+        defaults.put("output-model-immutable", true);
+        defaults.put("client-flattened-annotation-target", "disabled");
+        defaults.put("disable-required-property-annotation", true);
         // Defaulting to KeyCredential and not providing TypeSpec services to generate with AzureKeyCredential.
-        SETTINGS_MAP.put("use-key-credential", true);
-        SETTINGS_MAP.put("use-rest-proxy", false);
+        defaults.put("use-key-credential", true);
+        defaults.put("use-rest-proxy", false);
+        return defaults;
     }
 
     public static class MockConnection extends Connection {
@@ -290,116 +293,118 @@ public class TypeSpecPlugin extends Javagen {
     public TypeSpecPlugin(EmitterOptions options, boolean sdkIntegration) {
         super(new MockConnection(), "dummy", "dummy");
         this.emitterOptions = options;
+        Map<String, Object> configured = defaultSettings();
 
-        SETTINGS_MAP.put("namespace", options.getNamespace());
+        configured.put("namespace", options.getNamespace());
         if (options.getExperimentalAnnotation() == null) {
-            SETTINGS_MAP.remove("experimental-annotation");
+            configured.remove("experimental-annotation");
         } else {
-            SETTINGS_MAP.put("experimental-annotation", options.getExperimentalAnnotation());
+            configured.put("experimental-annotation", options.getExperimentalAnnotation());
         }
         if (!CoreUtils.isNullOrEmpty(options.getOutputDir())) {
-            SETTINGS_MAP.put("output-folder", options.getOutputDir());
+            configured.put("output-folder", options.getOutputDir());
         }
         if (!CoreUtils.isNullOrEmpty(options.getServiceName())) {
-            SETTINGS_MAP.put("service-name", options.getServiceName());
+            configured.put("service-name", options.getServiceName());
         }
         if (options.getPartialUpdate() != null) {
-            SETTINGS_MAP.put("partial-update", options.getPartialUpdate());
+            configured.put("partial-update", options.getPartialUpdate());
         }
         if (options.getRequiredFieldsAsConstructorArgs() != null) {
-            SETTINGS_MAP.put("required-fields-as-ctor-args", options.getRequiredFieldsAsConstructorArgs());
+            configured.put("required-fields-as-ctor-args", options.getRequiredFieldsAsConstructorArgs());
         }
         if (!CoreUtils.isNullOrEmpty(options.getServiceVersions())) {
-            SETTINGS_MAP.put("service-versions", options.getServiceVersions());
+            configured.put("service-versions", options.getServiceVersions());
         }
         if (options.getGenerateSamples() != null) {
-            SETTINGS_MAP.put("generate-samples", options.getGenerateSamples());
+            configured.put("generate-samples", options.getGenerateSamples());
         }
         if (options.getGenerateTests() != null) {
-            SETTINGS_MAP.put("generate-tests", options.getGenerateTests());
+            configured.put("generate-tests", options.getGenerateTests());
         }
         if (options.getEnableSyncStack() != null) {
-            SETTINGS_MAP.put("enable-sync-stack", options.getEnableSyncStack());
+            configured.put("enable-sync-stack", options.getEnableSyncStack());
         }
         if (options.getMaxOverload() != null) {
-            SETTINGS_MAP.put("max-overload", options.getMaxOverload());
+            configured.put("max-overload", options.getMaxOverload());
         }
         if (options.getStreamStyleSerialization() != null) {
-            SETTINGS_MAP.put("stream-style-serialization", options.getStreamStyleSerialization());
+            configured.put("stream-style-serialization", options.getStreamStyleSerialization());
         }
         if (options.getUseObjectForUnknown()) {
-            SETTINGS_MAP.put("use-object-for-unknown", emitterOptions.getUseObjectForUnknown());
+            configured.put("use-object-for-unknown", emitterOptions.getUseObjectForUnknown());
         }
         if (options.getUseRestProxy() != null) {
-            SETTINGS_MAP.put("use-rest-proxy", emitterOptions.getUseRestProxy());
+            configured.put("use-rest-proxy", emitterOptions.getUseRestProxy());
         }
 
-        SETTINGS_MAP.put("sdk-integration", sdkIntegration);
-        SETTINGS_MAP.put("regenerate-pom", sdkIntegration);
+        configured.put("sdk-integration", sdkIntegration);
+        configured.put("regenerate-pom", sdkIntegration);
 
         if (options.getCustomTypes() != null) {
-            SETTINGS_MAP.put("custom-types", options.getCustomTypes());
+            configured.put("custom-types", options.getCustomTypes());
         }
 
         if (options.getCustomTypeSubpackage() != null) {
-            SETTINGS_MAP.put("custom-types-subpackage", options.getCustomTypeSubpackage());
+            configured.put("custom-types-subpackage", options.getCustomTypeSubpackage());
         }
 
         if (options.getModelsSubpackage() != null) {
-            SETTINGS_MAP.put("models-subpackage", options.getModelsSubpackage());
+            configured.put("models-subpackage", options.getModelsSubpackage());
         }
 
         if (options.getCustomizationClass() != null) {
-            SETTINGS_MAP.put("customization-class",
+            configured.put("customization-class",
                 Paths.get(options.getOutputDir()).resolve(options.getCustomizationClass()).toAbsolutePath().toString());
         }
 
         if (options.getPolling() != null) {
-            SETTINGS_MAP.put("polling", options.getPolling());
+            configured.put("polling", options.getPolling());
         }
 
         if (options.getUseDefaultHttpStatusCodeToExceptionTypeMapping() != null) {
-            SETTINGS_MAP.put("use-default-http-status-code-to-exception-type-mapping",
+            configured.put("use-default-http-status-code-to-exception-type-mapping",
                 options.getUseDefaultHttpStatusCodeToExceptionTypeMapping());
         }
 
         if (options.getRenameModel() != null) {
-            SETTINGS_MAP.put("rename-model", options.getRenameModel());
+            configured.put("rename-model", options.getRenameModel());
         }
 
         if (options.getFlavor() != null) {
-            SETTINGS_MAP.put("flavor", options.getFlavor());
+            configured.put("flavor", options.getFlavor());
         }
 
         if (options.getFlavor() != null && !"azure".equalsIgnoreCase(options.getFlavor())) {
-            SETTINGS_MAP.put("data-plane", false);
+            configured.put("data-plane", false);
 
-            SETTINGS_MAP.put("sync-methods", "sync-only");
-            SETTINGS_MAP.put("enable-page-size", false);
-            SETTINGS_MAP.put("use-default-http-status-code-to-exception-type-mapping", false);
-            SETTINGS_MAP.put("generate-samples", false);
-            SETTINGS_MAP.put("generate-tests", false);
+            configured.put("sync-methods", "sync-only");
+            configured.put("enable-page-size", false);
+            configured.put("use-default-http-status-code-to-exception-type-mapping", false);
+            configured.put("generate-samples", false);
+            configured.put("generate-tests", false);
 
             if (options.getLicenseHeader() != null) {
-                SETTINGS_MAP.put("license-header", options.getLicenseHeader());
+                configured.put("license-header", options.getLicenseHeader());
             } else {
-                SETTINGS_MAP.remove("license-header");
+                configured.remove("license-header");
             }
-            SETTINGS_MAP.put("disable-typed-headers-methods", true);
+            configured.put("disable-typed-headers-methods", true);
         }
 
         if (options.getFlavor() != null && "azurev2".equalsIgnoreCase(options.getFlavor())) {
-            SETTINGS_MAP.put("data-plane", false);
-            SETTINGS_MAP.put("sdk-integration", false);
-            SETTINGS_MAP.put("license-header", "MICROSOFT_MIT_SMALL_TYPESPEC");
-            SETTINGS_MAP.put("use-default-http-status-code-to-exception-type-mapping", false);
+            configured.put("data-plane", false);
+            configured.put("sdk-integration", false);
+            configured.put("license-header", "MICROSOFT_MIT_SMALL_TYPESPEC");
+            configured.put("use-default-http-status-code-to-exception-type-mapping", false);
 
-            SETTINGS_MAP.put("sync-methods", "sync-only");
-            SETTINGS_MAP.put("generate-samples", false);
-            SETTINGS_MAP.put("generate-tests", false);
-            SETTINGS_MAP.put("disable-typed-headers-methods", true);
+            configured.put("sync-methods", "sync-only");
+            configured.put("generate-samples", false);
+            configured.put("generate-tests", false);
+            configured.put("disable-typed-headers-methods", true);
         }
 
+        this.settingsMap = Collections.unmodifiableMap(configured);
         JavaSettingsAccessor.setHost(this);
         LOGGER.info("Output folder: {}", options.getOutputDir());
         LOGGER.info("Namespace: {}", JavaSettings.getInstance().getPackage());
@@ -416,13 +421,13 @@ public class TypeSpecPlugin extends Javagen {
     @SuppressWarnings("unchecked")
     @Override
     public <T> T getValue(String key, IOExceptionCheckedFunction<String, T> converter) {
-        return (T) SETTINGS_MAP.get(key);
+        return settingsMap == null ? null : (T) settingsMap.get(key);
     }
 
     @SuppressWarnings("unchecked")
     @Override
     public <T> T getValueWithJsonReader(String key, IOExceptionCheckedFunction<JsonReader, T> converter) {
-        return (T) SETTINGS_MAP.get(key);
+        return settingsMap == null ? null : (T) settingsMap.get(key);
     }
 
     @Override

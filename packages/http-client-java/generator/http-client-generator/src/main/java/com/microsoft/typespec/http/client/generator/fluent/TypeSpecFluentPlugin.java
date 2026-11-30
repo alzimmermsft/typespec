@@ -25,6 +25,7 @@ import io.clientcore.core.utils.CoreUtils;
 import io.clientcore.core.utils.IOExceptionCheckedFunction;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -39,82 +40,84 @@ public class TypeSpecFluentPlugin extends FluentGen {
     public TypeSpecFluentPlugin(EmitterOptions options, boolean sdkIntegration) {
         super(new TypeSpecPlugin.MockConnection(), "dummy", "dummy");
         this.emitterOptions = options;
+        Map<String, Object> configured = defaultSettings();
 
-        SETTINGS_MAP.put("namespace", options.getNamespace());
+        configured.put("namespace", options.getNamespace());
         if (options.getExperimentalAnnotation() == null) {
-            SETTINGS_MAP.remove("experimental-annotation");
+            configured.remove("experimental-annotation");
         } else {
-            SETTINGS_MAP.put("experimental-annotation", options.getExperimentalAnnotation());
+            configured.put("experimental-annotation", options.getExperimentalAnnotation());
         }
         if (!CoreUtils.isNullOrEmpty(options.getOutputDir())) {
-            SETTINGS_MAP.put("output-folder", options.getOutputDir());
+            configured.put("output-folder", options.getOutputDir());
         }
         if (!CoreUtils.isNullOrEmpty(options.getServiceName())) {
-            SETTINGS_MAP.put("service-name", options.getServiceName());
+            configured.put("service-name", options.getServiceName());
         }
         if (options.getGenerateSamples() != null) {
-            SETTINGS_MAP.put("generate-samples", options.getGenerateSamples());
+            configured.put("generate-samples", options.getGenerateSamples());
         }
         if (options.getGenerateTests() != null) {
-            SETTINGS_MAP.put("generate-tests", options.getGenerateTests());
+            configured.put("generate-tests", options.getGenerateTests());
         }
         if (options.getClientSideValidations() != null) {
-            SETTINGS_MAP.put("client-side-validations", options.getClientSideValidations());
+            configured.put("client-side-validations", options.getClientSideValidations());
         }
         if (options.getArm()) {
             if (options.getPremium()) {
-                SETTINGS_MAP.put("fluent", "premium");
+                configured.put("fluent", "premium");
             } else {
-                SETTINGS_MAP.put("fluent", "lite");
+                configured.put("fluent", "lite");
             }
         }
         if (options.getPackageVersion() != null) {
-            SETTINGS_MAP.put("package-version", options.getPackageVersion());
+            configured.put("package-version", options.getPackageVersion());
         }
         if (options.getEnableSyncStack() != null) {
-            SETTINGS_MAP.put("enable-sync-stack", options.getEnableSyncStack());
+            configured.put("enable-sync-stack", options.getEnableSyncStack());
         }
-        SETTINGS_MAP.put("sdk-integration", sdkIntegration);
-        SETTINGS_MAP.put("output-model-immutable", true);
-        SETTINGS_MAP.put("stream-style-serialization", options.getStreamStyleSerialization());
-        SETTINGS_MAP.put("uuid-as-string", options.getUuidAsString());
-        SETTINGS_MAP.put("use-object-for-unknown", options.getUseObjectForUnknown());
+        configured.put("sdk-integration", sdkIntegration);
+        configured.put("output-model-immutable", true);
+        configured.put("stream-style-serialization", options.getStreamStyleSerialization());
+        configured.put("uuid-as-string", options.getUuidAsString());
+        configured.put("use-object-for-unknown", options.getUseObjectForUnknown());
         if (options.getRenameModel() != null) {
-            SETTINGS_MAP.put("rename-model", options.getRenameModel());
+            configured.put("rename-model", options.getRenameModel());
         }
 
         // mgmt
         if (options.getAddInner() != null) {
-            SETTINGS_MAP.put("add-inner", options.getAddInner());
+            configured.put("add-inner", options.getAddInner());
         }
         if (options.getRemoveInner() != null) {
-            SETTINGS_MAP.put("remove-inner", options.getRemoveInner());
+            configured.put("remove-inner", options.getRemoveInner());
         }
         if (options.getRemoveModel() != null) {
-            SETTINGS_MAP.put("remove-model", options.getRemoveModel());
+            configured.put("remove-model", options.getRemoveModel());
         }
         if (options.getPreserveModel() != null) {
-            SETTINGS_MAP.put("preserve-model", options.getPreserveModel());
+            configured.put("preserve-model", options.getPreserveModel());
         }
         if (options.getGenerateAsyncMethods() != null) {
-            SETTINGS_MAP.put("generate-async-methods", options.getGenerateAsyncMethods());
+            configured.put("generate-async-methods", options.getGenerateAsyncMethods());
         }
         if (options.getPropertyIncludeAlways() != null) {
             // always serialize this property, even if the value is null
-            SETTINGS_MAP.put("property-include-always", options.getPropertyIncludeAlways());
+            configured.put("property-include-always", options.getPropertyIncludeAlways());
         }
         if (options.getResourceCollectionAssociations() != null) {
-            SETTINGS_MAP.put("resource-collection-associations", options.getResourceCollectionAssociations());
+            configured.put("resource-collection-associations", options.getResourceCollectionAssociations());
         }
         if (options.getMetadataSuffix() != null) {
-            SETTINGS_MAP.put("metadata-suffix", options.getMetadataSuffix());
+            configured.put("metadata-suffix", options.getMetadataSuffix());
         }
 
         if (options.getCustomizationClass() != null) {
-            SETTINGS_MAP.put("customization-class",
+            configured.put("customization-class",
                 Paths.get(options.getOutputDir()).resolve(options.getCustomizationClass()).toAbsolutePath().toString());
         }
 
+        this.settingsMap = Collections.unmodifiableMap(configured);
         JavaSettingsAccessor.setHost(this);
         LOGGER.info("Output folder: {}", options.getOutputDir());
         LOGGER.info("Namespace: {}", JavaSettings.getInstance().getPackage());
@@ -122,7 +125,7 @@ public class TypeSpecFluentPlugin extends FluentGen {
 
     public CodeModel preProcess(CodeModel codeModel) {
         // transform code model
-        FluentNamer fluentNamer = new TypeSpecFluentNamer(this, pluginName, sessionId, SETTINGS_MAP, codeModel);
+        FluentNamer fluentNamer = new TypeSpecFluentNamer(this, pluginName, sessionId, settingsMap, codeModel);
         return fluentNamer.processCodeModel();
     }
 
@@ -165,41 +168,43 @@ public class TypeSpecFluentPlugin extends FluentGen {
         return fluentMapper;
     }
 
-    private static final Map<String, Object> SETTINGS_MAP = new LinkedHashMap<>();
+    private final Map<String, Object> settingsMap;
 
     // from fluentnamer/readme.md
-    static {
-        SETTINGS_MAP.put("data-plane", false);
+    private static Map<String, Object> defaultSettings() {
+        Map<String, Object> defaults = new LinkedHashMap<>();
+        defaults.put("data-plane", false);
 
-        SETTINGS_MAP.put("sdk-integration", true);
-        SETTINGS_MAP.put("regenerate-pom", true);
+        defaults.put("sdk-integration", true);
+        defaults.put("regenerate-pom", true);
 
-        SETTINGS_MAP.put("license-header", "MICROSOFT_MIT_SMALL_TYPESPEC");
+        defaults.put("license-header", "MICROSOFT_MIT_SMALL_TYPESPEC");
 
-        SETTINGS_MAP.put("generic-response-type", false);
-        SETTINGS_MAP.put("generate-client-interfaces", true);
-        SETTINGS_MAP.put("client-logger", true);
+        defaults.put("generic-response-type", false);
+        defaults.put("generate-client-interfaces", true);
+        defaults.put("client-logger", true);
 
-        SETTINGS_MAP.put("required-parameter-client-methods", true);
-        SETTINGS_MAP.put("client-flattened-annotation-target", "none");
-        SETTINGS_MAP.put("null-byte-array-maps-to-empty-array", true);
-        SETTINGS_MAP.put("graal-vm-config", true);
-        SETTINGS_MAP.put("sync-methods", "all");
-        SETTINGS_MAP.put("stream-style-serialization", false);
+        defaults.put("required-parameter-client-methods", true);
+        defaults.put("client-flattened-annotation-target", "none");
+        defaults.put("null-byte-array-maps-to-empty-array", true);
+        defaults.put("graal-vm-config", true);
+        defaults.put("sync-methods", "all");
+        defaults.put("stream-style-serialization", false);
 
-        SETTINGS_MAP.put("polling", new LinkedHashMap<String, Object>());
+        defaults.put("polling", new LinkedHashMap<String, Object>());
+        return defaults;
     }
 
     @SuppressWarnings("unchecked")
     @Override
     public <T> T getValue(String key, IOExceptionCheckedFunction<String, T> converter) {
-        return (T) SETTINGS_MAP.get(key);
+        return settingsMap == null ? null : (T) settingsMap.get(key);
     }
 
     @SuppressWarnings("unchecked")
     @Override
     public <T> T getValueWithJsonReader(String key, IOExceptionCheckedFunction<JsonReader, T> converter) {
-        return (T) SETTINGS_MAP.get(key);
+        return settingsMap == null ? null : (T) settingsMap.get(key);
     }
 
     @Override

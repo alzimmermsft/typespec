@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.core.mapper.clientcore;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Operation;
 import com.microsoft.typespec.http.client.generator.core.mapper.ClientMethodMapper;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ClassType;
@@ -14,13 +15,11 @@ import java.util.List;
 
 public class ClientCoreClientMethodMapper extends ClientMethodMapper {
 
-    private static final ClientCoreClientMethodMapper INSTANCE = new ClientCoreClientMethodMapper();
-
     private ClientCoreClientMethodMapper() {
     }
 
     public static ClientCoreClientMethodMapper getInstance() {
-        return INSTANCE;
+        return GenerationContext.getOrCreate(ClientCoreClientMethodMapper.class, ClientCoreClientMethodMapper::new);
     }
 
     @Override

@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.mgmt.model.clientmodel;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.Client;
 import com.microsoft.typespec.http.client.generator.mgmt.util.FluentJavaSettings;
 
@@ -13,45 +14,49 @@ import com.microsoft.typespec.http.client.generator.mgmt.util.FluentJavaSettings
  */
 public class FluentStatic {
 
-    private static Client client;
+    private Client client;
 
-    private static FluentClient fluentClient;
+    private FluentClient fluentClient;
 
-    private static FluentJavaSettings fluentJavaSettings;
+    private FluentJavaSettings fluentJavaSettings;
 
     private FluentStatic() {
+    }
+
+    private static FluentStatic current() {
+        return GenerationContext.getOrCreate(FluentStatic.class, FluentStatic::new);
     }
 
     /**
      * @return the client on service client and method groups.
      */
     public static Client getClient() {
-        return client;
+        return current().client;
     }
 
     public static void setClient(Client client) {
-        FluentStatic.client = client;
+        current().client = client;
     }
 
     /**
      * @return the client on Fluent manager, resource collections and instances (models)
      */
     public static FluentManager getFluentManager() {
-        return fluentClient.getManager();
+        return current().fluentClient.getManager();
     }
 
     public static void setFluentClient(FluentClient fluentClient) {
-        FluentStatic.fluentClient = fluentClient;
+        current().fluentClient = fluentClient;
     }
 
     /**
      * @return settings for Fluent.
      */
     public static FluentJavaSettings getFluentJavaSettings() {
-        return fluentJavaSettings;
+        return current().fluentJavaSettings;
     }
 
     public static void setFluentJavaSettings(FluentJavaSettings fluentJavaSettings) {
-        FluentStatic.fluentJavaSettings = fluentJavaSettings;
+        current().fluentJavaSettings = fluentJavaSettings;
     }
 }

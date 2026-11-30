@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.AnnotatedPropertyUtils;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.CodeModel;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.CodeModelCustomConstructor;
@@ -49,11 +50,9 @@ public class Main {
     private static final String RESOURCES_ARTIFACT_ID = "azure-resourcemanager-resources";
     // private static final String DEFAULT_OUTPUT_DIR = "http-client-generator-clientcore-test/tsp-output/";
 
-    private static Yaml yaml = null;
-
     // java -jar target/azure-typespec-extension-jar-with-dependencies.jar
     public static void main(String[] args) throws IOException {
-        try {
+        try (GenerationContext ignored = GenerationContext.open()) {
             // parameters
             String inputYamlFileName = DEFAULT_OUTPUT_DIR + "code-model.yaml";
             if (args.length >= 1) {
@@ -93,12 +92,11 @@ public class Main {
                 handleDPG(codeModel, emitterOptions, sdkIntegration, outputDir);
             }
 
-            // ensure the process exits as expected
-            System.exit(0);
         } catch (Throwable e) {
             LOGGER.error("Unhandled error.", e);
             System.exit(1);
         }
+        System.exit(0);
     }
 
     private static void handleFluent(CodeModel codeModel, EmitterOptions emitterOptions, boolean sdkIntegration)
@@ -227,18 +225,15 @@ public class Main {
     }
 
     private static Yaml getYaml() {
-        if (yaml == null) {
-            Representer representer = new Representer(new DumperOptions());
-            representer.setPropertyUtils(new AnnotatedPropertyUtils());
-            representer.getPropertyUtils().setSkipMissingProperties(true);
-            LoaderOptions loaderOptions = new LoaderOptions();
-            loaderOptions.setCodePointLimit(50 * 1024 * 1024);
-            loaderOptions.setMaxAliasesForCollections(Integer.MAX_VALUE);
-            loaderOptions.setNestingDepthLimit(Integer.MAX_VALUE);
-            loaderOptions.setTagInspector(new TrustedTagInspector());
-            Constructor constructor = new CodeModelCustomConstructor(loaderOptions);
-            yaml = new Yaml(constructor, representer, new DumperOptions(), loaderOptions);
-        }
-        return yaml;
+        Representer representer = new Representer(new DumperOptions());
+        representer.setPropertyUtils(new AnnotatedPropertyUtils());
+        representer.getPropertyUtils().setSkipMissingProperties(true);
+        LoaderOptions loaderOptions = new LoaderOptions();
+        loaderOptions.setCodePointLimit(50 * 1024 * 1024);
+        loaderOptions.setMaxAliasesForCollections(Integer.MAX_VALUE);
+        loaderOptions.setNestingDepthLimit(Integer.MAX_VALUE);
+        loaderOptions.setTagInspector(new TrustedTagInspector());
+        Constructor constructor = new CodeModelCustomConstructor(loaderOptions);
+        return new Yaml(constructor, representer, new DumperOptions(), loaderOptions);
     }
 }

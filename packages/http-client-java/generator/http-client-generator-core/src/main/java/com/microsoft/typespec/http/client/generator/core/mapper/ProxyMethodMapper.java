@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.core.mapper;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.Javagen;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Header;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Operation;
@@ -48,7 +49,6 @@ public class ProxyMethodMapper implements IMapper<Operation, Map<Request, List<P
             PrimitiveType.DURATION_MILLISECONDS_LONG, PrimitiveType.DURATION_MILLISECONDS_DOUBLE,
             ClassType.DURATION_MILLISECONDS_LONG, ClassType.DURATION_MILLISECONDS_DOUBLE, PrimitiveType.UNIX_TIME_LONG,
             ClassType.UNIX_TIME_LONG, ClassType.UNIX_TIME_DATE_TIME);
-    private static final ProxyMethodMapper INSTANCE = new ProxyMethodMapper();
 
     private final Logger logger = new PluginLogger(Javagen.getPluginInstance(), ProxyMethodMapper.class);
     private final Map<Request, List<ProxyMethod>> parsed = new ConcurrentHashMap<>();
@@ -57,7 +57,7 @@ public class ProxyMethodMapper implements IMapper<Operation, Map<Request, List<P
     }
 
     public static ProxyMethodMapper getInstance() {
-        return INSTANCE;
+        return GenerationContext.getOrCreate(ProxyMethodMapper.class, ProxyMethodMapper::new);
     }
 
     @Override

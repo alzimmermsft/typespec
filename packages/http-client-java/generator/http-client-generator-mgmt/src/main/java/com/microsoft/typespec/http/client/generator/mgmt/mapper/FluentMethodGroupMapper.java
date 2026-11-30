@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.mgmt.mapper;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.OperationGroup;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.JavaSettings;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.PluginLogger;
@@ -26,10 +27,8 @@ public class FluentMethodGroupMapper extends MethodGroupMapper {
 
     private static final Logger LOGGER = new PluginLogger(FluentGen.getPluginInstance(), FluentMethodGroupMapper.class);
 
-    private static final FluentMethodGroupMapper INSTANCE = new FluentMethodGroupMapper();
-
     public static FluentMethodGroupMapper getInstance() {
-        return INSTANCE;
+        return GenerationContext.getOrCreate(FluentMethodGroupMapper.class, FluentMethodGroupMapper::new);
     }
 
     @Override

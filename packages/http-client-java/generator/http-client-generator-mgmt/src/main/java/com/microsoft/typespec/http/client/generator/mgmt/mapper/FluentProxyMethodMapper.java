@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.mgmt.mapper;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Operation;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.JavaSettings;
 import com.microsoft.typespec.http.client.generator.core.mapper.ProxyMethodMapper;
@@ -17,10 +18,8 @@ import java.util.Objects;
 
 public final class FluentProxyMethodMapper extends ProxyMethodMapper {
 
-    private static final FluentProxyMethodMapper INSTANCE = new FluentProxyMethodMapper();
-
     public static FluentProxyMethodMapper getInstance() {
-        return INSTANCE;
+        return GenerationContext.getOrCreate(FluentProxyMethodMapper.class, FluentProxyMethodMapper::new);
     }
 
     @Override

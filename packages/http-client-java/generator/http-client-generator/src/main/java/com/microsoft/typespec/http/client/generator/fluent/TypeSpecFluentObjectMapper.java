@@ -3,14 +3,14 @@
 
 package com.microsoft.typespec.http.client.generator.fluent;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.ObjectSchema;
 import com.microsoft.typespec.http.client.generator.mgmt.mapper.FluentObjectMapper;
 
 public class TypeSpecFluentObjectMapper extends FluentObjectMapper {
-    private static final TypeSpecFluentObjectMapper INSTANCE = new TypeSpecFluentObjectMapper();
 
     public static TypeSpecFluentObjectMapper getInstance() {
-        return INSTANCE;
+        return GenerationContext.getOrCreate(TypeSpecFluentObjectMapper.class, TypeSpecFluentObjectMapper::new);
     }
 
     @Override

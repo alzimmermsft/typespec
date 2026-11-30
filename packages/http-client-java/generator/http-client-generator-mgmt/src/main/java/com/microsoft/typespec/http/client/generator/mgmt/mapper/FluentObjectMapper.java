@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.mgmt.mapper;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.ObjectSchema;
 import com.microsoft.typespec.http.client.generator.core.mapper.ObjectMapper;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ClassType;
@@ -16,10 +17,8 @@ import java.util.stream.Collectors;
 
 public class FluentObjectMapper extends ObjectMapper {
 
-    private static final FluentObjectMapper INSTANCE = new FluentObjectMapper();
-
     public static FluentObjectMapper getInstance() {
-        return INSTANCE;
+        return GenerationContext.getOrCreate(FluentObjectMapper.class, FluentObjectMapper::new);
     }
 
     private final Set<ObjectSchema> innerModels = ConcurrentHashMap.newKeySet();

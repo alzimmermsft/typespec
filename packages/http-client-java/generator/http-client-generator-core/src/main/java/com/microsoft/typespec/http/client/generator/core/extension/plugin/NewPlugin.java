@@ -3,6 +3,7 @@
 
 package com.microsoft.typespec.http.client.generator.core.extension.plugin;
 
+import com.microsoft.typespec.http.client.generator.core.GenerationContext;
 import com.microsoft.typespec.http.client.generator.core.extension.jsonrpc.Connection;
 import com.microsoft.typespec.http.client.generator.core.extension.model.Message;
 import com.microsoft.typespec.http.client.generator.core.extension.model.MessageChannel;
@@ -317,7 +318,7 @@ public abstract class NewPlugin {
      * @return Whether the plugin ran successfully.
      */
     public boolean process() {
-        try {
+        try (GenerationContext ignored = GenerationContext.open()) {
             JavaSettings.setHost(this);
             return processInternal();
         } catch (Throwable t) {
