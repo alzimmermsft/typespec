@@ -17,7 +17,6 @@ import com.microsoft.typespec.http.client.generator.core.model.clientmodel.Clien
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ClientModel;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ConvenienceMethod;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.TypeSpecMetadata;
-import com.microsoft.typespec.http.client.generator.core.model.javamodel.JavaFile;
 import com.microsoft.typespec.http.client.generator.core.model.javamodel.JavaPackage;
 import com.microsoft.typespec.http.client.generator.core.preprocessor.Preprocessor;
 import com.microsoft.typespec.http.client.generator.core.preprocessor.tranformer.Transformer;
@@ -101,22 +100,18 @@ public class TypeSpecPlugin extends Javagen {
     }
 
     public JavaPackage processTemplates(CodeModel codeModel, Client client, JavaSettings settings) {
-        JavaPackage javaPackage = super.writeToTemplates(codeModel, client, settings);
+        return super.writeToTemplates(codeModel, client, settings);
+    }
 
-        if (emitterOptions.getIncludeApiViewProperties() == Boolean.TRUE) {
-            TypeSpecMetadata metadata = new TypeSpecMetadata.Builder().artifactId(ClientModelUtil.getArtifactId())
-                .flavor(emitterOptions.getFlavor())
-                .apiVersions(codeModel.getApiVersionMap())
-                .crossLanguagePackageId(codeModel.getCrossLanguagePackageId())
-                .crossLanguageVersion(codeModel.getCrossLanguageVersion())
-                .crossLanguageDefinitions(collectCrossLanguageDefinitions(client))
-                .generatedFiles(
-                    FileUtil.filterForJavaSourceFiles(javaPackage.getJavaFiles().stream().map(JavaFile::getFilePath)))
-                .build();
-            javaPackage.addTypeSpecMetadata(metadata, null);
-        }
-
-        return javaPackage;
+    TypeSpecMetadata createMetadata(CodeModel codeModel, Client client, List<String> generatedFiles) {
+        return new TypeSpecMetadata.Builder().artifactId(ClientModelUtil.getArtifactId())
+            .flavor(emitterOptions.getFlavor())
+            .apiVersions(codeModel.getApiVersionMap())
+            .crossLanguagePackageId(codeModel.getCrossLanguagePackageId())
+            .crossLanguageVersion(codeModel.getCrossLanguageVersion())
+            .crossLanguageDefinitions(collectCrossLanguageDefinitions(client))
+            .generatedFiles(generatedFiles)
+            .build();
     }
 
     @Override

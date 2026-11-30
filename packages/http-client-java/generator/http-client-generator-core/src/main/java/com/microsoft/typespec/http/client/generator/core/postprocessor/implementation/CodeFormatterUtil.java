@@ -45,6 +45,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -73,7 +74,11 @@ public final class CodeFormatterUtil {
      * @param plugin The plugin to use to write the formatted files.
      */
     public static void formatCode(Map<String, String> files, NewPlugin plugin, Logger logger) {
-        formatCodeInternal(files, logger).forEach(entry -> plugin.writeFile(entry.getKey(), entry.getValue(), null));
+        formatCode(files, (path, content) -> plugin.writeFile(path, content, null), logger);
+    }
+
+    public static void formatCode(Map<String, String> files, BiConsumer<String, String> writeFile, Logger logger) {
+        formatCodeInternal(files, logger).forEach(entry -> writeFile.accept(entry.getKey(), entry.getValue()));
     }
 
     /**

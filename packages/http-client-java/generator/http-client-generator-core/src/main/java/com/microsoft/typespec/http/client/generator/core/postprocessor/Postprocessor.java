@@ -25,6 +25,7 @@ import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaCompiler;
@@ -42,14 +43,18 @@ public class Postprocessor {
         this.logger = new PluginLogger(plugin, Postprocessor.class);
     }
 
-    @SuppressWarnings("unchecked")
     public void postProcess(Map<String, String> fileContents) {
+        postProcess(fileContents, (path, content) -> plugin.writeFile(path, content, null));
+    }
+
+    @SuppressWarnings("unchecked")
+    public void postProcess(Map<String, String> fileContents, BiConsumer<String, String> writeFile) {
         String jarPath = JavaSettings.getInstance().getCustomizationJarPath();
         String className = JavaSettings.getInstance().getCustomizationClass();
 
         if (className == null) {
             try {
-                writeToFiles(fileContents, plugin, logger);
+                writeToFiles(fileContents, plugin, logger, writeFile);
             } catch (Exception e) {
                 logger.error("Failed to complete postprocessing.", e);
                 throw new RuntimeException("Failed to complete postprocessing.", e);
@@ -82,19 +87,15 @@ public class Postprocessor {
                     jarUrl = new URI(jarPath).toURL();
                 }
                 if (jarUrl == null || Files.notExists(Paths.get(jarUrl.toURI()))) {
-                    new PluginLogger(plugin, Postprocessor.class, "LoadCustomizationJar")
-                        .warn("Customization JAR {} not found. Customization skipped.", jarPath);
-                    return;
+                    throw new IllegalArgumentException("Customization JAR not found: " + jarPath);
                 }
                 URLClassLoader loader
                     = URLClassLoader.newInstance(new URL[] { jarUrl }, ClassLoader.getSystemClassLoader());
                 try {
                     customizationClass = (Class<? extends Customization>) Class.forName(className, true, loader);
                 } catch (Exception e) {
-                    new PluginLogger(plugin, Postprocessor.class, "LoadCustomizationClass").warn(
-                        "Customization class " + className + " not found in customization jar. Customization skipped.",
+                    throw new IllegalArgumentException("Customization class not found in " + jarPath + ": " + className,
                         e);
-                    return;
                 }
             } else if (className.endsWith(".java")) {
                 customizationClass = loadCustomizationClassFromJavaCode(className, getBaseDirectory(plugin), logger);
@@ -112,7 +113,7 @@ public class Postprocessor {
             }
 
             // Step 2: Print to files
-            writeToFiles(fileContents, plugin, logger);
+            writeToFiles(fileContents, plugin, logger, writeFile);
         } catch (Exception e) {
             logger.error("Failed to complete postprocessing.", e);
             throw new RuntimeException("Failed to complete postprocessing.", e);
@@ -120,12 +121,17 @@ public class Postprocessor {
     }
 
     public static void writeToFiles(Map<String, String> javaFiles, NewPlugin plugin, Logger logger) {
+        writeToFiles(javaFiles, plugin, logger, (path, content) -> plugin.writeFile(path, content, null));
+    }
+
+    private static void writeToFiles(Map<String, String> javaFiles, NewPlugin plugin, Logger logger,
+        BiConsumer<String, String> writeFile) {
         JavaSettings settings = JavaSettings.getInstance();
         if (settings.isHandlePartialUpdate()) {
             handlePartialUpdate(javaFiles, plugin, logger);
         }
 
-        CodeFormatterUtil.formatCode(javaFiles, plugin, logger);
+        CodeFormatterUtil.formatCode(javaFiles, writeFile, logger);
     }
 
     private static String getReadme(NewPlugin plugin) {

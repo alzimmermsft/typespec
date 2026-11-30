@@ -11,7 +11,6 @@ import com.microsoft.typespec.http.client.generator.core.extension.plugin.JavaSe
 import com.microsoft.typespec.http.client.generator.core.mapper.Mappers;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.Client;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.TypeSpecMetadata;
-import com.microsoft.typespec.http.client.generator.core.model.javamodel.JavaFile;
 import com.microsoft.typespec.http.client.generator.core.model.javamodel.JavaVisibility;
 import com.microsoft.typespec.http.client.generator.core.util.ClientModelUtil;
 import com.microsoft.typespec.http.client.generator.mgmt.FluentGen;
@@ -139,20 +138,18 @@ public class TypeSpecFluentPlugin extends FluentGen {
             javaPackage.addExperimentalAnnotation();
         }
 
-        if (emitterOptions.getIncludeApiViewProperties() == Boolean.TRUE) {
-            TypeSpecMetadata metadata = new TypeSpecMetadata.Builder().artifactId(FluentUtils.getArtifactId())
-                .flavor(emitterOptions.getFlavor())
-                .apiVersions(codeModel.getApiVersionMap())
-                .crossLanguagePackageId(codeModel.getCrossLanguagePackageId())
-                .crossLanguageVersion(codeModel.getCrossLanguageVersion())
-                .crossLanguageDefinitions(collectCrossLanguageDefinitions(client))
-                .generatedFiles(
-                    FileUtil.filterForJavaSourceFiles(javaPackage.getJavaFiles().stream().map(JavaFile::getFilePath)))
-                .build();
-            javaPackage.addTypeSpecMetadata(metadata, getFluentJavaSettings().getMetadataSuffix().orElse(null));
-        }
-
         return javaPackage;
+    }
+
+    public TypeSpecMetadata createMetadata(CodeModel codeModel, Client client, List<String> generatedFiles) {
+        return new TypeSpecMetadata.Builder().artifactId(FluentUtils.getArtifactId())
+            .flavor(emitterOptions.getFlavor())
+            .apiVersions(codeModel.getApiVersionMap())
+            .crossLanguagePackageId(codeModel.getCrossLanguagePackageId())
+            .crossLanguageVersion(codeModel.getCrossLanguageVersion())
+            .crossLanguageDefinitions(collectCrossLanguageDefinitions(client))
+            .generatedFiles(generatedFiles)
+            .build();
     }
 
     @Override

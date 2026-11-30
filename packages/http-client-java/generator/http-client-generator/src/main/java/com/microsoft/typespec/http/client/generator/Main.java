@@ -18,24 +18,20 @@ import com.microsoft.typespec.http.client.generator.mgmt.model.clientmodel.Fluen
 import com.microsoft.typespec.http.client.generator.mgmt.model.javamodel.FluentJavaPackage;
 import com.microsoft.typespec.http.client.generator.mgmt.util.FluentUtils;
 import com.microsoft.typespec.http.client.generator.model.EmitterOptions;
-import com.microsoft.typespec.http.client.generator.util.FileUtil;
 import io.clientcore.core.serialization.json.JsonReader;
 import io.clientcore.core.utils.CoreUtils;
 import io.clientcore.core.utils.configuration.Configuration;
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Arrays;
-import java.util.LinkedHashSet;
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.slf4j.Logger;
@@ -105,7 +101,8 @@ public class Main {
         }
     }
 
-    private static void handleFluent(CodeModel codeModel, EmitterOptions emitterOptions, boolean sdkIntegration) {
+    private static void handleFluent(CodeModel codeModel, EmitterOptions emitterOptions, boolean sdkIntegration)
+        throws IOException {
         // initialize plugin
         TypeSpecFluentPlugin fluentPlugin = new TypeSpecFluentPlugin(emitterOptions, sdkIntegration);
 
@@ -117,33 +114,20 @@ public class Main {
         // template
         FluentJavaPackage javaPackage = fluentPlugin.processTemplates(codeModel, client);
 
-        // delete generated Java files
-        deleteGeneratedJavaFiles(emitterOptions.getOutputDir(), javaPackage.getJavaFiles(), JavaSettings.getInstance(),
-            FluentStatic.getFluentJavaSettings().getMetadataSuffix().orElse(null));
-
-        // write java files
-
-        // handle customization
-        // write output java files
-        new Postprocessor(fluentPlugin).postProcess(javaPackage.getJavaFiles()
-            .stream()
-            .collect(Collectors.toMap(JavaFile::getFilePath, file -> file.getContents().toString())));
-
-        // XML include POM
-        javaPackage.getXmlFiles()
-            .forEach(xmlFile -> fluentPlugin.writeFile(xmlFile.getFilePath(), xmlFile.getContents().toString(), null));
-
-        // properties file
         String artifactId = FluentUtils.getArtifactId();
-        if (!CoreUtils.isNullOrEmpty(artifactId)
-            && shouldWriteFluentPropertiesFile(emitterOptions.getOutputDir(), artifactId, sdkIntegration)) {
-            fluentPlugin.writeFile("src/main/resources/" + artifactId + ".properties", "version=${project.version}\n",
-                null);
+        try (GeneratedOutput output = new GeneratedOutput(emitterOptions.getOutputDir())) {
+            new Postprocessor(fluentPlugin).postProcess(javaFiles(javaPackage), output::stage);
+            output.stageProjectFiles(javaPackage);
+            if (!CoreUtils.isNullOrEmpty(artifactId)
+                && shouldWriteFluentPropertiesFile(emitterOptions.getOutputDir(), artifactId, sdkIntegration)) {
+                output.stage("src/main/resources/" + artifactId + ".properties", "version=${project.version}\n");
+            }
+            TypeSpecMetadata metadata = Boolean.TRUE.equals(emitterOptions.getIncludeApiViewProperties())
+                ? fluentPlugin.createMetadata(codeModel, client, output.generatedSources())
+                : null;
+            output.publish(artifactId, FluentStatic.getFluentJavaSettings().getMetadataSuffix().orElse(null), metadata,
+                JavaSettings.getInstance());
         }
-
-        // Others
-        javaPackage.getTextFiles()
-            .forEach(textFile -> fluentPlugin.writeFile(textFile.getFilePath(), textFile.getContents(), null));
     }
 
     static boolean shouldWriteFluentPropertiesFile(String outputDir, String artifactId, boolean sdkIntegration) {
@@ -156,7 +140,7 @@ public class Main {
     }
 
     private static void handleDPG(CodeModel codeModel, EmitterOptions emitterOptions, boolean sdkIntegration,
-        String outputDir) {
+        String outputDir) throws IOException {
         // initialize plugin
         TypeSpecPlugin typeSpecPlugin = new TypeSpecPlugin(emitterOptions, sdkIntegration);
 
@@ -172,87 +156,29 @@ public class Main {
         LOGGER.info("Count of XML files: {}", javaPackage.getXmlFiles().size());
         LOGGER.info("Count of text files: {}", javaPackage.getTextFiles().size());
 
-        // delete generated Java files
-        deleteGeneratedJavaFiles(outputDir, javaPackage.getJavaFiles(), settings, null);
-
-        Map<String, String> javaFiles = new ConcurrentHashMap<>();
-        javaPackage.getJavaFiles()
-            .parallelStream()
-            .forEach(javaFile -> javaFiles.put(javaFile.getFilePath(), javaFile.getContents().toString()));
-        // handle partial update
-        // handle customization
-        // write output java files
-        new Postprocessor(typeSpecPlugin).postProcess(javaFiles);
-
-        // XML include POM
-        javaPackage.getXmlFiles()
-            .forEach(
-                xmlFile -> typeSpecPlugin.writeFile(xmlFile.getFilePath(), xmlFile.getContents().toString(), null));
-        // Others
-        javaPackage.getTextFiles()
-            .forEach(textFile -> typeSpecPlugin.writeFile(textFile.getFilePath(), textFile.getContents(), null));
-        // resources
-        if (settings.isAzureV1()) {
-            String artifactId = ClientModelUtil.getArtifactId();
-            if (!CoreUtils.isNullOrEmpty(artifactId)) {
-                typeSpecPlugin.writeFile("src/main/resources/" + artifactId + ".properties",
-                    "name=${project.artifactId}\nversion=${project.version}\n", null);
+        String artifactId = ClientModelUtil.getArtifactId();
+        try (GeneratedOutput output = new GeneratedOutput(outputDir)) {
+            new Postprocessor(typeSpecPlugin).postProcess(javaFiles(javaPackage), output::stage);
+            output.stageProjectFiles(javaPackage);
+            if (settings.isAzureV1() && !CoreUtils.isNullOrEmpty(artifactId)) {
+                output.stage("src/main/resources/" + artifactId + ".properties",
+                    "name=${project.artifactId}\nversion=${project.version}\n");
             }
+            TypeSpecMetadata metadata = Boolean.TRUE.equals(emitterOptions.getIncludeApiViewProperties())
+                ? typeSpecPlugin.createMetadata(codeModel, client, output.generatedSources())
+                : null;
+            output.publish(artifactId, null, metadata, settings);
         }
     }
 
-    /**
-     * Deletes generated Java files. It includes "test" and "samples", if these files are to be generated.
-     *
-     * @param outputDir the absolute path of output directory
-     * @param javaFiles the list of Java files to be generated
-     * @param settings the Java settings
-     */
-    private static void deleteGeneratedJavaFiles(String outputDir, List<JavaFile> javaFiles, JavaSettings settings,
-        String suffix) {
-        Set<String> filesToDelete = new LinkedHashSet<>();
-
-        // clean up source code, based on metadata
-        String metadataFilename = "src/main/resources/META-INF/"
-            + (settings.isFluent() ? FluentUtils.getArtifactId() : ClientModelUtil.getArtifactId()) + "_metadata"
-            + (suffix == null ? "" : "_" + suffix) + ".json";
-        Path metadataFilePath = Paths.get(outputDir, metadataFilename).toAbsolutePath();
-        if (Files.isRegularFile(metadataFilePath) && metadataFilePath.toFile().canRead()) {
-            try (BufferedReader reader = Files.newBufferedReader(metadataFilePath, StandardCharsets.UTF_8);
-                JsonReader jsonReader = JsonReader.fromReader(reader)) {
-                TypeSpecMetadata metadata = TypeSpecMetadata.fromJson(jsonReader);
-                if (metadata != null && !CoreUtils.isNullOrEmpty(metadata.getGeneratedFiles())) {
-                    filesToDelete.addAll(metadata.getGeneratedFiles()
-                        .stream()
-                        .filter(filename -> filename.startsWith("src/main/") && filename.endsWith(".java"))
-                        .collect(Collectors.toSet()));
-                }
-            } catch (IOException e) {
-                LOGGER.warn("Unable to read file: {}", metadataFilePath.toAbsolutePath(), e);
+    private static Map<String, String> javaFiles(JavaPackage javaPackage) {
+        Map<String, String> files = new LinkedHashMap<>();
+        for (JavaFile file : javaPackage.getJavaFiles()) {
+            if (files.putIfAbsent(file.getFilePath(), file.getContents().toString()) != null) {
+                throw new IllegalStateException("Multiple producers for generated file: " + file.getFilePath());
             }
         }
-
-        if (!CoreUtils.isNullOrEmpty(filesToDelete)) {
-            // these files are either to be replaced, or to be merged during "partial update"
-            // in latter case, we should not delete them
-            filesToDelete.removeAll(javaFiles.stream().map(JavaFile::getFilePath).collect(Collectors.toSet()));
-
-            FileUtil.deleteFiles(outputDir, filesToDelete);
-        }
-
-        if (JavaSettings.getInstance().isGenerateTests()) {
-            // clean up tests
-            String packageName = settings.getPackage("generated");
-            Path path = Paths.get("src", "test", "java", packageName.replace('.', File.separatorChar));
-            FileUtil.deleteFilesInDirectory(Paths.get(outputDir).resolve(path));
-        }
-
-        if (JavaSettings.getInstance().isGenerateSamples()) {
-            // clean up samples
-            String packageName = settings.getPackage("generated");
-            Path path = Paths.get("src", "samples", "java", packageName.replace('.', File.separatorChar));
-            FileUtil.deleteFilesInDirectory(Paths.get(outputDir).resolve(path));
-        }
+        return files;
     }
 
     private static EmitterOptions loadEmitterOptions(CodeModel codeModel) {
