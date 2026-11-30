@@ -8,6 +8,9 @@ processor. The `use-rest-proxy: true` option retains the HTTP annotations for Cl
 When regenerating an existing SDK, the generator finishes customization and formatting in a temporary directory
 before replacing output files or removing stale sources. Files with identical contents keep their timestamps.
 
+Stream-style JSON models can deserialize direct same-package subtypes without buffering when a string discriminator
+is the first field. The reader still handles fields in any order and falls back to buffering for nested discriminators.
+
 ## Table of Contents
 
 - [Prerequisites](#prerequisites)

@@ -402,6 +402,46 @@ public class ModelMapperTests {
 
     @ParameterizedTest
     @CsvSource({ "false,false", "false,true", "true,false", "true,true" })
+    public void directStringDiscriminatorStreamsWithoutLosingTheFirstField(boolean shareJsonCode,
+        boolean constructorArgs) throws Exception {
+        configureSettings(
+            Map.of("share-jsonserializable-code", shareJsonCode, "required-fields-as-ctor-args", constructorArgs));
+        ObjectSchema root = object("PetBase", null);
+        discriminator(root, "kind");
+        Property name = property("name", new StringSchema());
+        name.setRequired(true);
+        root.getProperties().add(name);
+        ObjectSchema cat = object("Cat", root);
+        cat.setDiscriminatorValue("cat");
+        cat.getProperties().add(property("firstJsonField", new StringSchema()));
+
+        ClientModel mappedRoot = ModelMapper.getInstance().map(root);
+        String source = compileModels(mappedRoot);
+        Assertions.assertTrue(source.contains("return fromJsonDiscriminator(reader, reader.getString(), true);"));
+        Assertions.assertTrue(source.contains("reader.readRemainingFieldsAsJsonObject()"));
+        Assertions.assertFalse(source.contains("reader.bufferObject()"));
+
+        try (URLClassLoader loader
+            = new URLClassLoader(new URL[] { compilationDirectory.toUri().toURL() }, getClass().getClassLoader())) {
+            ClientModel mappedCat = ClientModels.getInstance().getModel("Cat");
+            Map<String, String> fields = new LinkedHashMap<>();
+            fields.put("kind", "cat");
+            fields.put("name", "Milo");
+            fields.put("firstJsonField", "kept");
+            assertRoundTrip(loader, mappedRoot, mappedCat, fields);
+            fields.remove("kind");
+            fields.put("kind", "cat");
+            assertRoundTrip(loader, mappedRoot, mappedCat, fields);
+
+            Map<String, String> unknown = new LinkedHashMap<>();
+            unknown.put("kind", "unknown");
+            unknown.put("name", "Unknown");
+            assertRoundTrip(loader, mappedRoot, mappedRoot, unknown);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "false,false", "false,true", "true,false", "true,true" })
     public void optionalInheritedDiscriminatorWithReadOnlyConstructorFlag(boolean shareJsonCode,
         boolean constructorArgs) throws Exception {
         configureSettings(Map.of("share-jsonserializable-code", shareJsonCode, "required-fields-as-ctor-args",

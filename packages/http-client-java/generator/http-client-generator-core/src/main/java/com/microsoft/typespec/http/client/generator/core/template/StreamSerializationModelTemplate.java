@@ -18,6 +18,7 @@ import com.microsoft.typespec.http.client.generator.core.model.clientmodel.Clien
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ConvertFromJsonTypeTrait;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ConvertToJsonTypeTrait;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.IType;
+import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ImplementationDetails;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.IterableType;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.MapType;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.PrimitiveType;
@@ -34,6 +35,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -394,12 +396,66 @@ public class StreamSerializationModelTemplate extends ModelTemplate {
     protected static class StreamSerializationGenerator extends ModelSerializationWriter {
         private final Predicate<ClientModel> isManagementErrorSubclass;
         private final boolean useFromJsonShared;
+        private final boolean streamDiscriminator;
+        private final boolean shareFieldReader;
+        private final String firstFieldParameter;
 
         protected StreamSerializationGenerator(ClientModelPropertiesManager propertiesManager,
             Predicate<ClientModel> isManagementErrorSubclass) {
             super(propertiesManager);
             this.isManagementErrorSubclass = isManagementErrorSubclass;
             this.useFromJsonShared = canUseFromJsonShared(propertiesManager);
+            this.streamDiscriminator = canStreamDiscriminator(model, settings);
+            ClientModel parent = ClientModelUtil.getClientModel(model.getParentModelName());
+            this.shareFieldReader = streamDiscriminator
+                || (canStreamDiscriminator(parent, settings)
+                    && parent.getDerivedModels().stream().anyMatch(child -> child == model));
+            this.firstFieldParameter = shareFieldReader ? firstFieldParameterName() : null;
+        }
+
+        private static boolean canStreamDiscriminator(ClientModel root, JavaSettings settings) {
+            // A package-private field reader is safe to call only for direct generated leaves with
+            // the same discriminator. Nested and management-error dispatch keeps the buffered path.
+            if (root == null
+                || root.getParentModelName() != null
+                || settings.isFluent()
+                || !isSuperTypeWithDiscriminator(root)
+                || root.getPolymorphicDiscriminator() == null
+                || !ClassType.STRING.equals(root.getPolymorphicDiscriminator().getWireType())
+                || !canReadJsonFields(root, settings)) {
+                return false;
+            }
+            return root.getDerivedModels()
+                .stream()
+                .allMatch(child -> canReadJsonFields(child, settings)
+                    && child.getDerivedModels().isEmpty()
+                    && Objects.equals(root.getPolymorphicDiscriminatorName(), child.getPolymorphicDiscriminatorName())
+                    && root.getName().equals(child.getParentModelName())
+                    && root.getPackage().equals(child.getPackage()));
+        }
+
+        private static boolean canReadJsonFields(ClientModel model, JavaSettings settings) {
+            return model.getXmlName() == null
+                && !model.isStronglyTypedHeader()
+                && !model.hasUsage(ImplementationDetails.Usage.SSE)
+                && !model.hasUsage(ImplementationDetails.Usage.EXTERNAL)
+                && (!settings.isAzureV1() || !model.hasUsage(ImplementationDetails.Usage.PAGED))
+                && !model.hasUsage(ImplementationDetails.Usage.OPTIONS_GROUP)
+                && !ClientModelUtil.isMultipartModel(model)
+                && !settings.isCustomType(model.getName());
+        }
+
+        private String firstFieldParameterName() {
+            Set<String> names = new HashSet<>();
+            model.getProperties().forEach(property -> names.add(property.getName()));
+            ClientModelUtil.getParentProperties(model).forEach(property -> names.add(property.getName()));
+            names.add(propertiesManager.getDeserializedModelName());
+            names.add(propertiesManager.getJsonReaderFieldNameVariableName());
+            String name = "firstJsonField";
+            while (names.contains(name)) {
+                name += "_";
+            }
+            return name;
         }
 
         public void writeStreamStyleSerialization(JavaClass classBlock) {
@@ -454,6 +510,13 @@ public class StreamSerializationModelTemplate extends ModelTemplate {
                     model.getName() + " " + READ_MANAGEMENT_ERROR_METHOD_NAME
                         + "(JsonReader jsonReader) throws IOException",
                     methodBlock -> readJsonObjectMethodBody(methodBlock, this::writeFromJsonDeserialization0));
+            }
+            if (shareFieldReader) {
+                addGeneratedAnnotation.accept(classBlock);
+                classBlock.staticMethod(
+                    JavaVisibility.PackagePrivate, model.getName() + " fromJsonFields(JsonReader reader, String "
+                        + firstFieldParameter + ") throws IOException",
+                    methodBlock -> writeFromJsonDeserialization0(methodBlock, true));
             }
         }
 
@@ -1038,24 +1101,36 @@ public class StreamSerializationModelTemplate extends ModelTemplate {
             // type as the field.
             String fieldNameVariableName = propertiesManager.getJsonReaderFieldNameVariableName();
             ClientModelPropertyWithMetadata discriminatorProperty = propertiesManager.getDiscriminatorProperty();
+            String discriminatorName
+                = ClassType.STRING.defaultValueExpression(discriminatorProperty.getProperty().getSerializedName());
             readJsonObject(classBlock, false, methodBlock -> {
-                // For now, reading polymorphic types will always buffer the current object.
-                // In the future this can be enhanced to switch if the first property is the discriminator field and to
-                // use
-                // a Map to contain all properties found while searching for the discriminator field.
+                String bufferedReader = "reader.bufferObject()";
+                if (streamDiscriminator) {
+                    methodBlock.line("JsonToken firstToken = reader.nextToken();");
+                    methodBlock.ifBlock(
+                        "firstToken == JsonToken.FIELD_NAME && " + discriminatorName + ".equals(reader.getFieldName())",
+                        firstField -> {
+                            firstField.line("reader.nextToken();");
+                            firstField.methodReturn("fromJsonDiscriminator(reader, reader.getString(), true)");
+                        });
+                    // The reader is still on the first field name, so the replay includes that field as well.
+                    String readerFactory
+                        = settings.isAzureV1() ? "com.azure.json.JsonProviders.createReader" : "JsonReader.fromString";
+                    bufferedReader = readerFactory
+                        + "(firstToken == JsonToken.END_OBJECT ? \"{}\" : reader.readRemainingFieldsAsJsonObject())";
+                }
                 // TODO (alzimmer): Need to handle non-string wire type discriminator types.
                 methodBlock.line("String discriminatorValue = null;");
-                methodBlock.tryBlock("JsonReader readerToUse = reader.bufferObject()", tryStatement -> {
+                methodBlock.tryBlock("JsonReader readerToUse = " + bufferedReader, tryStatement -> {
                     tryStatement.line("readerToUse.nextToken(); // Prepare for reading");
                     tryStatement.line("while (readerToUse.nextToken() != JsonToken.END_OBJECT) {");
                     tryStatement.increaseIndent();
                     tryStatement.line("String " + fieldNameVariableName + " = readerToUse.getFieldName();");
                     tryStatement.line("readerToUse.nextToken();");
-                    tryStatement.ifBlock("\"" + discriminatorProperty.getProperty().getSerializedName() + "\".equals("
-                        + fieldNameVariableName + ")", ifStatement -> {
-                            ifStatement.line("discriminatorValue = readerToUse.getString();");
-                            ifStatement.line("break;");
-                        }).elseBlock(elseBlock -> elseBlock.line("readerToUse.skipChildren();"));
+                    tryStatement.ifBlock(discriminatorName + ".equals(" + fieldNameVariableName + ")", ifStatement -> {
+                        ifStatement.line("discriminatorValue = readerToUse.getString();");
+                        ifStatement.line("break;");
+                    }).elseBlock(elseBlock -> elseBlock.line("readerToUse.skipChildren();"));
 
                     tryStatement.decreaseIndent();
                     tryStatement.line("}");
@@ -1063,55 +1138,64 @@ public class StreamSerializationModelTemplate extends ModelTemplate {
                     tryStatement
                         .line("// Use the discriminator value to determine which subtype should be deserialized.");
 
-                    // Add deserialization for the super type itself.
-                    JavaIfBlock ifBlock = null;
-
-                    // Add deserialization for all child types.
-                    List<ClientModel> directChildTypes = model.getDirectPolymorphicDerivedModels();
-                    List<ClientModel> childTypes = model.getPolymorphicDerivedModels();
-                    for (ClientModel childType : childTypes) {
-                        // Determine which serialization method to use based on whether the child type is also a
-                        // polymorphic
-                        // parent and the child shares the same polymorphic discriminator as this model.
-                        // If the child and parent have different discriminator names then the child will need to be
-                        // deserialized checking the multi-level polymorphic discriminator.
-                        // Using the nested discriminator sample, there is
-                        // Fish : kind
-                        // - Salmon : kind
-                        // - Shark : sharktype
-                        // - Sawshark : sharktype
-                        // So, if deserialization enters Fish and the "kind" is "Shark" then it needs to check the
-                        // "sharktype" to determine if it's a Sawshark or another subtype of Shark.
-                        boolean sameDiscriminator = Objects.equals(childType.getPolymorphicDiscriminatorName(),
-                            model.getPolymorphicDiscriminatorName());
-
-                        if (!sameDiscriminator && !directChildTypes.contains(childType)) {
-                            // A nested discriminator is handled by its nearest polymorphic parent.
-                            continue;
-                        }
-
-                        // Known-discriminator helpers are package-private.
-                        String deserializationMethod = (isSuperTypeWithDiscriminator(childType)
-                            && sameDiscriminator
-                            && Objects.equals(childType.getPackage(), model.getPackage()))
-                                ? ".fromJsonKnownDiscriminator(readerToUse.reset())"
-                                : ".fromJson(readerToUse.reset())";
-
-                        ifBlock = ifOrElseIf(tryStatement, ifBlock,
-                            "\"" + childType.getSerializedName() + "\".equals(discriminatorValue)",
-                            ifStatement -> ifStatement.methodReturn(childType.getName() + deserializationMethod));
-                    }
-
-                    if (ifBlock == null) {
-                        tryStatement.methodReturn("fromJsonKnownDiscriminator(readerToUse.reset())");
+                    if (streamDiscriminator) {
+                        tryStatement
+                            .methodReturn("fromJsonDiscriminator(readerToUse.reset(), discriminatorValue, false)");
                     } else {
-                        ifBlock.elseBlock(
-                            elseBlock -> elseBlock.methodReturn("fromJsonKnownDiscriminator(readerToUse.reset())"));
+                        writeDiscriminatorDispatch(tryStatement, discriminatorName, false);
                     }
                 });
             });
 
+            if (streamDiscriminator) {
+                addGeneratedAnnotation.accept(classBlock);
+                classBlock.staticMethod(JavaVisibility.Private,
+                    model.getName()
+                        + " fromJsonDiscriminator(JsonReader reader, String discriminatorValue, boolean readFirstField)"
+                        + " throws IOException",
+                    methodBlock -> writeDiscriminatorDispatch(methodBlock, discriminatorName, true));
+            }
             readJsonObject(classBlock, true, this::writeFromJsonDeserialization);
+        }
+
+        private void writeDiscriminatorDispatch(JavaBlock block, String discriminatorName, boolean streaming) {
+            JavaIfBlock ifBlock = null;
+            List<ClientModel> directChildTypes = model.getDirectPolymorphicDerivedModels();
+            for (ClientModel child : model.getPolymorphicDerivedModels()) {
+                boolean sameDiscriminator
+                    = Objects.equals(child.getPolymorphicDiscriminatorName(), model.getPolymorphicDiscriminatorName());
+                if (!sameDiscriminator && !directChildTypes.contains(child)) {
+                    // A nested discriminator is handled by its nearest polymorphic parent.
+                    continue;
+                }
+
+                String childName = child.getName();
+                String read;
+                if (streaming) {
+                    read = "readFirstField ? " + childName + ".fromJsonFields(reader, " + discriminatorName + ") : "
+                        + childName + ".fromJson(reader)";
+                } else {
+                    boolean knownDiscriminator = isSuperTypeWithDiscriminator(child)
+                        && sameDiscriminator
+                        && Objects.equals(child.getPackage(), model.getPackage());
+                    read = childName + (knownDiscriminator ? ".fromJsonKnownDiscriminator" : ".fromJson")
+                        + "(readerToUse.reset())";
+                }
+                ifBlock = ifOrElseIf(block, ifBlock,
+                    ClassType.STRING.defaultValueExpression(String.valueOf(child.getSerializedName()))
+                        + ".equals(discriminatorValue)",
+                    branch -> branch.methodReturn(read));
+            }
+
+            String fallback = streaming
+                ? "readFirstField ? fromJsonFields(reader, " + discriminatorName
+                    + ") : fromJsonKnownDiscriminator(reader)"
+                : "fromJsonKnownDiscriminator(readerToUse.reset())";
+            if (ifBlock == null) {
+                block.methodReturn(fallback);
+            } else {
+                ifBlock.elseBlock(branch -> branch.methodReturn(fallback));
+            }
         }
 
         private void writeFromJsonDeserialization(JavaBlock methodBlock) {
@@ -1136,12 +1220,16 @@ public class StreamSerializationModelTemplate extends ModelTemplate {
         }
 
         private void writeFromJsonDeserialization0(JavaBlock methodBlock) {
+            writeFromJsonDeserialization0(methodBlock, false);
+        }
+
+        private void writeFromJsonDeserialization0(JavaBlock methodBlock, boolean withFirstField) {
             // Initialize local variables to track what has been deserialized.
             initializeLocalVariables(methodBlock, false);
             String fieldNameVariableName = propertiesManager.getJsonReaderFieldNameVariableName();
 
             // Add the outermost while loop to read the JSON object.
-            addReaderWhileLoop(methodBlock, true, false, whileBlock -> {
+            Consumer<JavaBlock> readField = whileBlock -> {
                 if (useFromJsonShared && model.isPolymorphicParent()) {
                     // If we can use 'fromJsonShared' and this model is a super type, then we can use a customized
                     // 'fromJson' / 'fromJsonKnownDiscriminator' method to handle deserialization.
@@ -1204,7 +1292,21 @@ public class StreamSerializationModelTemplate extends ModelTemplate {
                 // All properties have been checked for, add an else block that will either ignore unknown properties
                 // or add them into an additional properties bag.
                 generateUnknownFieldLogic(whileBlock, ifBlockReference.get());
-            });
+            };
+            if (withFirstField) {
+                // The dispatch code has read the field name but is still positioned on its value token.
+                methodBlock.block("for (String " + fieldNameVariableName + " = " + firstFieldParameter + "; "
+                    + fieldNameVariableName + " != null || reader.nextToken() != JsonToken.END_OBJECT; "
+                    + fieldNameVariableName + " = null)", loop -> {
+                        loop.ifBlock(fieldNameVariableName + " == null", nextField -> {
+                            nextField.line(fieldNameVariableName + " = reader.getFieldName();");
+                            nextField.line("reader.nextToken();");
+                        });
+                        readField.accept(loop);
+                    });
+            } else {
+                addReaderWhileLoop(methodBlock, true, false, readField);
+            }
 
             // Add the validation and return logic.
             handleReadReturn(methodBlock);
@@ -1299,9 +1401,12 @@ public class StreamSerializationModelTemplate extends ModelTemplate {
             }
 
             addGeneratedAnnotation.accept(classBlock);
+            Consumer<JavaBlock> readObject = shareFieldReader && (superTypeReading || !streamDiscriminator)
+                ? methodBlock -> methodBlock.line("return fromJsonFields(reader, null);")
+                : deserializationBlock;
             classBlock.staticMethod(visibility,
                 modelName + " " + methodName + "(JsonReader jsonReader) throws IOException",
-                methodBlock -> readJsonObjectMethodBody(methodBlock, deserializationBlock));
+                methodBlock -> readJsonObjectMethodBody(methodBlock, readObject));
 
             if (superTypeReading && useFromJsonShared && model.isPolymorphicParent()) {
                 // Add a package-private 'fromJsonShared' method that can handle deserializing properties defined in the
