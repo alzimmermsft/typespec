@@ -8,6 +8,7 @@ import com.microsoft.typespec.http.client.generator.core.extension.jsonrpc.Conne
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.CodeModel;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.JavaSettings;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.PluginLogger;
+import com.microsoft.typespec.http.client.generator.core.implementation.ModelSerializationLayouts;
 import com.microsoft.typespec.http.client.generator.core.mapper.Mappers;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.AsyncSyncClient;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.Client;
@@ -189,6 +190,10 @@ public class FluentGen extends Javagen {
     }
 
     protected FluentJavaPackage handleTemplate(Client client) {
+        return ModelSerializationLayouts.render(() -> renderFluentPackage(client));
+    }
+
+    private FluentJavaPackage renderFluentPackage(Client client) {
         JavaSettings javaSettings = JavaSettings.getInstance();
 
         logger.info("Java template for client model");

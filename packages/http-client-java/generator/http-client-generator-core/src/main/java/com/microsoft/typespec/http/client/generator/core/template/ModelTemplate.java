@@ -5,6 +5,7 @@ package com.microsoft.typespec.http.client.generator.core.template;
 
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.JavaSettings;
 import com.microsoft.typespec.http.client.generator.core.implementation.ClientModelPropertiesManager;
+import com.microsoft.typespec.http.client.generator.core.implementation.ModelSerializationLayouts;
 import com.microsoft.typespec.http.client.generator.core.implementation.PolymorphicDiscriminatorHandler;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.Annotation;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ArrayType;
@@ -82,7 +83,7 @@ public class ModelTemplate implements IJavaTemplate<ClientModel, JavaFile> {
         final boolean requireSerialization = modelRequireSerialization(model);
 
         JavaSettings settings = JavaSettings.getInstance();
-        ClientModelPropertiesManager propertiesManager = new ClientModelPropertiesManager(model, settings);
+        ClientModelPropertiesManager propertiesManager = ModelSerializationLayouts.properties(model, settings);
         LroOperationIdModelHelper lroOperationId = new LroOperationIdModelHelper(model, this::addGeneratedAnnotation);
         Set<String> imports = settings.isStreamStyleSerialization() ? new StreamStyleImports() : new LinkedHashSet<>();
 
@@ -876,7 +877,7 @@ public class ModelTemplate implements IJavaTemplate<ClientModel, JavaFile> {
                     p -> superConstructorPropertiesSerializedNames.add(p.getSerializedName()));
 
                 ClientModelPropertiesManager parentPropertiesManager
-                    = new ClientModelPropertiesManager(parentModel, settings);
+                    = ModelSerializationLayouts.properties(parentModel, settings);
                 List<ClientModelProperty> superConstructorProperties = new ArrayList<>();
                 parentPropertiesManager.forEachSuperConstructorProperty(superConstructorProperties::add);
                 parentPropertiesManager.forEachConstructorProperty(superConstructorProperties::add);

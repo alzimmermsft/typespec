@@ -9,6 +9,7 @@ import com.microsoft.typespec.http.client.generator.core.extension.model.codemod
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.JavaSettings;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.NewPlugin;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.PluginLogger;
+import com.microsoft.typespec.http.client.generator.core.implementation.ModelSerializationLayouts;
 import com.microsoft.typespec.http.client.generator.core.mapper.Mappers;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.AsyncSyncClient;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.Client;
@@ -101,6 +102,10 @@ public class Javagen extends NewPlugin {
     }
 
     protected JavaPackage writeToTemplates(CodeModel codeModel, Client client, JavaSettings settings) {
+        return ModelSerializationLayouts.render(() -> renderJavaPackage(codeModel, client, settings));
+    }
+
+    private JavaPackage renderJavaPackage(CodeModel codeModel, Client client, JavaSettings settings) {
         JavaPackage javaPackage = new JavaPackage(this);
         if (client.getServiceClient() != null || !CoreUtils.isNullOrEmpty(client.getServiceClients())) {
             // Service client

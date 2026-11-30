@@ -14,6 +14,7 @@ import com.microsoft.typespec.http.client.generator.core.extension.model.codemod
 import com.microsoft.typespec.http.client.generator.core.extension.model.codemodel.Parameter;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.JavaSettings;
 import com.microsoft.typespec.http.client.generator.core.extension.plugin.PollingSettings;
+import com.microsoft.typespec.http.client.generator.core.implementation.ModelSerializationLayouts;
 import com.microsoft.typespec.http.client.generator.core.mapper.Mappers;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ApiMetadata;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.AsyncSyncClient;
@@ -537,7 +538,7 @@ public class ClientModelUtil {
     }
 
     /**
-     * Gets all parent properties.
+     * Gets all parent properties. The returned list is read-only.
      *
      * @param model The client model.
      * @return Returns all properties that are defined by super types of the client model.
@@ -547,7 +548,7 @@ public class ClientModelUtil {
     }
 
     /**
-     * Gets all parent properties.
+     * Gets all parent properties. The returned list is read-only.
      *
      * @param model The client model.
      * @param modelFilter Filter parent models.
@@ -558,18 +559,19 @@ public class ClientModelUtil {
     }
 
     /**
-     * Gets all parent properties.
+     * Gets all parent properties. The returned list is read-only.
      *
      * @param model The client model.
      * @param parentPropertiesFirst whether parent properties are in the front of the return list
      * @return Returns all properties that are defined by super types of the client model.
      */
     public static List<ClientModelProperty> getParentProperties(ClientModel model, boolean parentPropertiesFirst) {
-        return getParentProperties(model, parentPropertiesFirst, m -> true);
+        return ModelSerializationLayouts.inheritedProperties(model, parentPropertiesFirst,
+            () -> getParentProperties(model, parentPropertiesFirst, null));
     }
 
     /**
-     * Gets all parent properties.
+     * Gets all parent properties. The returned list is read-only.
      *
      * @param model The client model.
      * @param parentPropertiesFirst whether parent properties are in the front of the return list
@@ -578,20 +580,16 @@ public class ClientModelUtil {
      */
     public static List<ClientModelProperty> getParentProperties(ClientModel model, boolean parentPropertiesFirst,
         Predicate<ClientModel> modelFilter) {
-        String lastParentName = model.getName();
-        ClientModel parentModel = getClientModel(model.getParentModelName());
         List<ClientModelProperty> parentProperties = new ArrayList<>();
-        while (parentModel != null && !lastParentName.equals(parentModel.getName())) {
+        for (ClientModel parentModel : ModelSerializationLayouts.parents(model, () -> discoverParents(model))) {
             if (modelFilter == null || modelFilter.test(parentModel)) {
                 // Add the properties in inverse order as they be reverse at the end.
-                List<ClientModelProperty> parentProps = new ArrayList<>(parentModel.getProperties());
+                List<ClientModelProperty> parentProps = parentModel.getProperties();
                 for (int i = parentProps.size() - 1; i >= 0; i--) {
                     parentProperties.add(parentProps.get(i));
                 }
             }
 
-            lastParentName = parentModel.getName();
-            parentModel = getClientModel(parentModel.getParentModelName());
         }
         if (parentPropertiesFirst) {
             Collections.reverse(parentProperties);
@@ -600,10 +598,8 @@ public class ClientModelUtil {
     }
 
     public static List<ClientModelProperty> getRequiredWritableParentProperties(ClientModel model) {
-        String lastParentName = model.getName();
-        ClientModel parentModel = getClientModel(model.getParentModelName());
         List<ClientModelProperty> requiredParentProperties = new ArrayList<>();
-        while (parentModel != null && !lastParentName.equals(parentModel.getName())) {
+        for (ClientModel parentModel : ModelSerializationLayouts.parents(model, () -> discoverParents(model))) {
             // Add the properties in inverse order as they be reverse at the end.
             List<ClientModelProperty> ctorArgs = parentModel.getProperties()
                 .stream()
@@ -614,11 +610,21 @@ public class ClientModelUtil {
                 requiredParentProperties.add(ctorArgs.get(i));
             }
 
-            lastParentName = parentModel.getName();
-            parentModel = getClientModel(parentModel.getParentModelName());
         }
         Collections.reverse(requiredParentProperties);
         return requiredParentProperties;
+    }
+
+    private static List<ClientModel> discoverParents(ClientModel model) {
+        List<ClientModel> parents = new ArrayList<>();
+        String lastParentName = model.getName();
+        ClientModel parent = getClientModel(model.getParentModelName());
+        while (parent != null && !lastParentName.equals(parent.getName())) {
+            parents.add(parent);
+            lastParentName = parent.getName();
+            parent = getClientModel(parent.getParentModelName());
+        }
+        return parents;
     }
 
     /**
