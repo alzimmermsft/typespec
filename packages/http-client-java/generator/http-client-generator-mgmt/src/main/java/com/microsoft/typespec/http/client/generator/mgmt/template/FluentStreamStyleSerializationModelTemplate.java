@@ -9,7 +9,6 @@ import com.microsoft.typespec.http.client.generator.core.model.clientmodel.Clien
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.ClientModelPropertyReference;
 import com.microsoft.typespec.http.client.generator.core.model.clientmodel.IType;
 import com.microsoft.typespec.http.client.generator.core.model.javamodel.JavaBlock;
-import com.microsoft.typespec.http.client.generator.core.model.javamodel.JavaClass;
 import com.microsoft.typespec.http.client.generator.core.model.javamodel.JavaContext;
 import com.microsoft.typespec.http.client.generator.core.template.StreamSerializationModelTemplate;
 import com.microsoft.typespec.http.client.generator.mgmt.model.arm.ErrorClientModel;
@@ -69,14 +68,9 @@ public class FluentStreamStyleSerializationModelTemplate extends StreamSerializa
     }
 
     @Override
-    protected void writeStreamStyleSerialization(JavaClass classBlock, ClientModelPropertiesManager propertiesManager) {
-        // Early out as strongly-typed headers do their own thing.
-        if (propertiesManager.getModel().isStronglyTypedHeader()) {
-            return;
-        }
-
-        new FluentStreamSerializationGenerator(propertiesManager, this::isManagementErrorSubclass)
-            .writeStreamStyleSerialization(classBlock);
+    protected StreamSerializationGenerator
+        createJsonSerializationGenerator(ClientModelPropertiesManager propertiesManager) {
+        return new FluentStreamSerializationGenerator(propertiesManager, this::isManagementErrorSubclass);
     }
 
     private static class FluentStreamSerializationGenerator extends StreamSerializationGenerator {
