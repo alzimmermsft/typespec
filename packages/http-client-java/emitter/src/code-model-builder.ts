@@ -659,9 +659,10 @@ export class CodeModelBuilder {
   }
 
   private processSchemaUsage() {
+    const propagated = new Map<Schema, SchemaUsage>();
     this.codeModel.schemas.objects
       ?.filter((it) => !it.usage?.includes(SchemaContext.Sse))
-      .forEach((it) => this.propagateSchemaUsage(it));
+      .forEach((it) => this.propagateSchemaUsage(it, propagated));
 
     // post process for schema usage
     this.codeModel.schemas.objects?.forEach((it) => this.resolveSchemaUsage(it));
@@ -4264,102 +4265,98 @@ export class CodeModelBuilder {
 
   private _subscriptionParameter?: Parameter;
 
-  private propagateSchemaUsage(schema: Schema): void {
-    const processedSchemas = new Set<Schema>();
-
-    const innerApplySchemaUsage = (schema: Schema, schemaUsage: SchemaUsage) => {
-      this.trackSchemaUsage(schema, schemaUsage);
-      innerPropagateSchemaUsage(schema, schemaUsage);
-    };
-
-    const innerPropagateSchemaUsage = (schema: Schema, schemaUsage: SchemaUsage) => {
-      if (processedSchemas.has(schema)) {
-        return;
-      }
-
-      processedSchemas.add(schema);
-      if (schema.type === SchemaType.Object || schema.type === SchemaType.Group) {
-        let skipPropergateProperties = false;
-        if (
-          this.isBranded() &&
-          schema.language.default.crossLanguageDefinitionId === AZURE_CORE_FOUNDATIONS_ERROR_ID
-        ) {
-          // a temporary hack to avoid propergate usage for Azure.Core.Foundations.Error
-          // the reason is that the InnerError within cannot be mapped to azure-core ResponseInnerError, as that class is not public
-          // so generator had to generate the class, if used outside of Azure.Core.Foundations.Error (e.g., when a model extends Error)
-          skipPropergateProperties = true;
-        }
-
-        if (schemaUsage.usage || schemaUsage.serializationFormats) {
-          if (!skipPropergateProperties) {
-            schema.properties?.forEach((p) => {
-              if (p.readOnly && schemaUsage.usage?.includes(SchemaContext.Input)) {
-                const schemaUsageWithoutInput = {
-                  usage: schemaUsage.usage.filter((it) => it !== SchemaContext.Input),
-                  serializationFormats: schemaUsage.serializationFormats,
-                };
-                innerApplySchemaUsage(p.schema, schemaUsageWithoutInput);
-              } else {
-                innerApplySchemaUsage(p.schema, schemaUsage);
-              }
-            });
-          }
-          if (schema.type === SchemaType.Object) {
-            schema.parents?.all?.forEach((p) => innerApplySchemaUsage(p, schemaUsage));
-            schema.parents?.immediate?.forEach((p) => innerApplySchemaUsage(p, schemaUsage));
-
-            if (schema.discriminator) {
-              // propagate access/usage to immediate children, if the schema is a discriminated model
-              // if the schema is not a discriminated model, its children likely not valid for the mode/API
-              schema.children?.immediate?.forEach((c) => innerApplySchemaUsage(c, schemaUsage));
-              Object.values(schema.discriminator.all).forEach((c) =>
-                innerApplySchemaUsage(c, schemaUsage),
-              );
-            }
-
-            if (schema.discriminator?.property?.schema) {
-              innerApplySchemaUsage(schema.discriminator?.property?.schema, schemaUsage);
-            }
-          }
-        }
-      } else if (schema.type === SchemaType.Dictionary) {
-        compilerAssert(
-          schema.elementType,
-          "Dictionary element type must be resolved before propagating usage.",
-        );
-        innerApplySchemaUsage(schema.elementType, schemaUsage);
-      } else if (schema.type === SchemaType.Array) {
-        innerApplySchemaUsage(schema.elementType, schemaUsage);
-      } else if (schema.type === SchemaType.Or) {
-        schema.anyOf?.forEach((it) => innerApplySchemaUsage(it, schemaUsage));
-      } else if (schema.type === SchemaType.Constant) {
-        innerApplySchemaUsage(schema.valueType, schemaUsage);
-      }
-    };
-
-    // Exclude context that not to be propagated
-    const updatedSchemaUsage = (schema as SchemaUsage).usage?.filter(
+  private propagateSchemaUsage(schema: Schema, propagated = new Map<Schema, SchemaUsage>()): void {
+    const rootUsage = schema.usage?.filter(
       (it) =>
         it !== SchemaContext.Paged && it !== SchemaContext.PublicSpread && it !== SchemaContext.Sse,
     );
-    const indexSpread = (schema as SchemaUsage).usage?.indexOf(SchemaContext.PublicSpread);
     if (
-      updatedSchemaUsage &&
-      indexSpread &&
-      indexSpread >= 0 &&
-      !(schema as SchemaUsage).usage?.includes(SchemaContext.Public)
+      rootUsage &&
+      schema.usage?.includes(SchemaContext.PublicSpread) &&
+      !rootUsage.includes(SchemaContext.Public)
     ) {
-      // Propagate Public, if schema is PublicSpread
-      updatedSchemaUsage.push(SchemaContext.Public);
+      rootUsage.push(SchemaContext.Public);
     }
-    const schemaUsage = {
-      usage: updatedSchemaUsage,
-      serializationFormats: (schema as SchemaUsage).serializationFormats?.filter(
-        (it) => it !== KnownMediaType.Multipart,
-      ),
-    };
-    // Propagate the usage of the initial schema itself
-    innerPropagateSchemaUsage(schema, schemaUsage);
+    type Work = { schema: Schema; facts: SchemaUsage; isRoot?: boolean };
+    const pending: Work[] = [
+      {
+        schema,
+        facts: {
+          usage: rootUsage,
+          serializationFormats: schema.serializationFormats?.filter(
+            (it) => it !== KnownMediaType.Multipart,
+          ),
+        },
+        isRoot: true,
+      },
+    ];
+    while (pending.length > 0) {
+      const { schema: current, facts, isRoot } = pending.pop()!;
+      if (!isRoot && current.type !== SchemaType.Array && current.type !== SchemaType.Dictionary) {
+        this.trackSchemaUsage(current, facts);
+      }
+
+      const previous = propagated.get(current) ?? {};
+      const delta: SchemaUsage = {
+        usage: facts.usage?.filter((it) => !previous.usage?.includes(it)),
+        serializationFormats: facts.serializationFormats?.filter(
+          (it) => !previous.serializationFormats?.includes(it),
+        ),
+      };
+      const hasNewUsage = delta.usage && (delta.usage.length > 0 || !previous.usage);
+      const hasNewFormats =
+        delta.serializationFormats &&
+        (delta.serializationFormats.length > 0 || !previous.serializationFormats);
+      if (!hasNewUsage && !hasNewFormats) continue;
+
+      if (delta.usage) pushDistinct((previous.usage ??= []), ...delta.usage);
+      if (delta.serializationFormats) {
+        pushDistinct((previous.serializationFormats ??= []), ...delta.serializationFormats);
+      }
+      propagated.set(current, previous);
+
+      const next: Work[] = [];
+      const enqueue = (schema: Schema, facts = delta) => next.push({ schema, facts });
+      if (current.type === SchemaType.Object || current.type === SchemaType.Group) {
+        // InnerError in the external Azure Core error is not itself a public runtime type.
+        if (
+          !this.isBranded() ||
+          current.language.default.crossLanguageDefinitionId !== AZURE_CORE_FOUNDATIONS_ERROR_ID
+        ) {
+          const withoutInput = delta.usage?.includes(SchemaContext.Input)
+            ? { ...delta, usage: delta.usage.filter((it) => it !== SchemaContext.Input) }
+            : delta;
+          current.properties?.forEach((p) => enqueue(p.schema, p.readOnly ? withoutInput : delta));
+        }
+        if (current.type === SchemaType.Object) {
+          current.parents?.all?.forEach((parent) => enqueue(parent));
+          current.parents?.immediate?.forEach((parent) => enqueue(parent));
+          if (current.discriminator) {
+            current.children?.immediate?.forEach((child) => enqueue(child));
+            Object.values(current.discriminator.all).forEach((child) => enqueue(child));
+            if (current.discriminator.property?.schema)
+              enqueue(current.discriminator.property.schema);
+          }
+        }
+      } else if (current.type === SchemaType.Dictionary) {
+        compilerAssert(
+          current.elementType,
+          "Dictionary element type must be resolved before propagating usage.",
+        );
+        enqueue(current.elementType);
+      } else if (current.type === SchemaType.Array) {
+        enqueue(current.elementType);
+      } else if (current.type === SchemaType.Or) {
+        current.anyOf?.forEach((schema) => enqueue(schema));
+      } else if (current.type === SchemaType.Constant) {
+        enqueue(current.valueType);
+      }
+
+      // Process edges depth first in declaration order, without recursing through the model graph.
+      for (let i = next.length - 1; i >= 0; i--) {
+        pending.push(next[i]);
+      }
+    }
   }
 
   private trackSchemaUsage(schema: Schema, schemaUsage: SchemaUsage): void {

@@ -1699,6 +1699,22 @@ describe("code model characterization", () => {
       }
       expect(unused.usage).toBeUndefined();
       expect(unused.serializationFormats).toBeUndefined();
+
+      const leaf = createObjectSchema("Leaf", "");
+      const shared = createObjectSchema("Shared", "", {
+        properties: [createProperty("leaf", "", leaf)],
+      });
+      const diamond = createObjectSchema("Diamond", "", {
+        properties: [
+          createProperty("readOnlyPath", "", shared, { readOnly: true }),
+          createProperty("writablePath", "", shared),
+        ],
+        usage: [SchemaContext.Input, SchemaContext.Output],
+        serializationFormats: [KnownMediaType.Json, KnownMediaType.Multipart],
+      });
+      builder["propagateSchemaUsage"](diamond);
+      expect(leaf.usage).toEqual([SchemaContext.Output, SchemaContext.Input]);
+      expect(leaf.serializationFormats).toEqual([KnownMediaType.Json]);
     },
   );
 
